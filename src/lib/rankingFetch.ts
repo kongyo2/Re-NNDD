@@ -77,6 +77,9 @@ export async function fetchRankingPage(
   const retryDelayMs = deps.retryDelayMs ?? 800;
   const base = `https://www.nicovideo.jp/ranking/genre/${genreKey}`;
   const htmlUrl = `${base}?${new URLSearchParams({ term, page: String(page) })}`;
+  // JSON ルートは Accept が `application/json` だけだと 406 を返す (`text/html` や `*/*` を
+  // 含めれば 200 で JSON が返る)。fetch_ranking_html は `text/html,application/xhtml+xml`
+  // を送るのでそのまま使えるが、JSON ルート用に Accept を JSON に変えると壊れる。
   const jsonUrl = `${base}?${new URLSearchParams({ term, page: String(page), responseType: 'json' })}`;
 
   let lastError: unknown;
