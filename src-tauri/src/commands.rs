@@ -4076,7 +4076,7 @@ fn sync_dir_size(path: &std::path::Path) -> u64 {
 /// niconico ランキングページの HTML を取得する。
 /// ブラウザ (WebView) から直接 fetch すると CORS で弾かれるため、
 /// Rust 側の reqwest で取得して HTML 文字列を返す。
-/// フロントエンド側で `@kongyo2/nicoran-api` の `extractAndParse` に渡す。
+/// フロントエンド側で `$lib/nicoran` の `extractAndParse` に渡す。
 #[tauri::command]
 pub async fn fetch_ranking_html(url: String) -> Result<String> {
     let parsed = url::Url::parse(&url).map_err(|e| AppError::Other(format!("invalid url: {e}")))?;
