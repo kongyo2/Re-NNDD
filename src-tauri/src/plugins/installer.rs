@@ -1,7 +1,7 @@
 //! ZIP からプラグインを取り出して `$APPDATA/plugins/<id>/` に展開する。
 //!
 //! 安全性の柱:
-//! - `enclosed_name()` (zip 0.6) で `..` / 絶対パスを 1 段目で拒否
+//! - zip の `enclosed_name()` で `..` / 絶対パスを 1 段目で拒否
 //! - 念のため手動でも `..` / `/` 先頭 / Windows ドライブ文字 (`:`) を弾く
 //! - 展開は tmp ディレクトリに行い、最後に rename — 失敗時に半端な
 //!   `plugins/<id>/` が残らない
@@ -365,12 +365,17 @@ fn read_manifest_text<R: Read + std::io::Seek>(
     })
 }
 
-fn safe_relative_path(file: &zip::read::ZipFile<'_>) -> Result<PathBuf, InstallError> {
-    let raw = file.name().to_string();
+fn safe_relative_path<R: Read>(file: &zip::read::ZipFile<'_, R>) -> Result<PathBuf, InstallError> {
+    // zip 9 ではエントリ名がデコードできないと Err になる。名前を読めない
+    // エントリは中身の行き先も確かめられないので、不正なパスとして拒否する。
+    let raw = file
+        .name()
+        .map_err(|e| InstallError::UnsafePath(format!("undecodable entry name: {e}")))?
+        .to_string();
     if raw.is_empty() {
         return Err(InstallError::UnsafePath(raw));
     }
-    // zip 0.6 の enclosed_name() は `..` や絶対パスを排除する
+    // zip の enclosed_name() は `..` や絶対パスを排除する
     let enclosed = file
         .enclosed_name()
         .ok_or_else(|| InstallError::UnsafePath(raw.clone()))?;
@@ -378,7 +383,7 @@ fn safe_relative_path(file: &zip::read::ZipFile<'_>) -> Result<PathBuf, InstallE
     if raw.contains("..") || raw.starts_with('/') || raw.starts_with('\\') || raw.contains(':') {
         return Err(InstallError::UnsafePath(raw));
     }
-    Ok(enclosed.to_path_buf())
+    Ok(enclosed)
 }
 
 #[cfg(test)]
@@ -387,13 +392,14 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::TempDir;
-    use zip::write::FileOptions;
+    use zip::write::SimpleFileOptions;
 
     fn zip_with(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buf = Vec::new();
         {
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
-            let opts = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            let opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
             for (name, body) in files {
                 writer.start_file(*name, opts).unwrap();
                 writer.write_all(body).unwrap();
@@ -428,6 +434,41 @@ mod tests {
     }
 
     #[test]
+    fn unsafe_entry_paths_rejected() {
+        // zip 9 で enclosed_name() の戻り値が変わったので、`..` / 絶対パス /
+        // ドライブ文字付きのエントリを引き続き拒否し、何も展開しないことを固定する。
+        for bad in [
+            "../evil.js",
+            "sub/../../evil.js",
+            "/abs/evil.js",
+            "C:/evil.js",
+            "..\\evil.js",
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let root = tmp.path().join("plugins");
+            std::fs::create_dir_all(&root).unwrap();
+            let body = zip_with(&[
+                ("manifest.json", &manifest_bytes("com.example.evil")),
+                ("index.js", b"export const x = 1;"),
+                (bad, b"pwned"),
+            ]);
+            let err = install_from_zip_bytes(&root, &body, false, "0.1.0").unwrap_err();
+            assert!(
+                matches!(err, InstallError::UnsafePath(_)),
+                "{bad}: expected UnsafePath, got {err:?}"
+            );
+            assert!(
+                !tmp.path().join("evil.js").exists(),
+                "{bad}: escaped the plugins root"
+            );
+            assert!(
+                std::fs::read_dir(&root).unwrap().next().is_none(),
+                "{bad}: left files behind"
+            );
+        }
+    }
+
+    #[test]
     fn missing_manifest_rejected() {
         let tmp = TempDir::new().unwrap();
         let body = zip_with(&[("index.js", b"")]);
@@ -452,7 +493,7 @@ mod tests {
         let mut buf = Vec::new();
         {
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
-            let opts = zip::write::FileOptions::default();
+            let opts = zip::write::SimpleFileOptions::default();
             writer.start_file("manifest.json", opts).unwrap();
             std::io::Write::write_all(&mut writer, &manifest_bytes("com.example.dir")).unwrap();
             // index.js を **ディレクトリ** として登録
@@ -632,7 +673,7 @@ mod tests {
         let mut buf = Vec::new();
         {
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
-            let opts = zip::write::FileOptions::default()
+            let opts = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Stored);
             writer.start_file("manifest.json", opts).unwrap();
             std::io::Write::write_all(&mut writer, &manifest_bytes("com.example.bomb")).unwrap();
