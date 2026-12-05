@@ -2491,18 +2491,23 @@ async fn cleanup_legacy_sidecars(video_dir: &std::path::Path) {
 
 /// yt-dlp の `upload_date` フィールド (YYYYMMDD) を unix epoch (UTC) に。
 fn yt_dlp_date_to_unix(yyyymmdd: &str) -> Option<i64> {
-    use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
-    let date = NaiveDate::parse_from_str(yyyymmdd, "%Y%m%d").ok()?;
-    let dt = NaiveDateTime::new(date, NaiveTime::from_hms_opt(0, 0, 0)?);
-    Some(Utc.from_utc_datetime(&dt).timestamp())
+    if yyyymmdd.len() != 8 || !yyyymmdd.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year: i32 = yyyymmdd.get(0..4)?.parse().ok()?;
+    let month: u8 = yyyymmdd.get(4..6)?.parse().ok()?;
+    let day: u8 = yyyymmdd.get(6..8)?.parse().ok()?;
+    let date =
+        time::Date::from_calendar_date(year, time::Month::try_from(month).ok()?, day).ok()?;
+    Some(date.midnight().assume_utc().unix_timestamp())
 }
 
 /// "2024-01-02T03:04:05+09:00" や "2024-01-02T03:04:05Z" を unix epoch (秒) に。
 /// 失敗時は None。
 fn parse_iso8601_to_unix(s: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(s)
+    time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
         .ok()
-        .map(|dt| dt.timestamp())
+        .map(|dt| dt.unix_timestamp())
 }
 
 /// 既存 DL 物の重い sidecar (旧 yt-dlp info.json 等) を一括掃除する。
@@ -4546,6 +4551,38 @@ mod tests {
 
     fn dummy_tx() -> watch::Sender<bool> {
         watch::channel(false).0
+    }
+
+    // ---- 日時の変換 (chrono から time / std へ移した部分) ----
+
+    #[test]
+    fn parse_iso8601_to_unix_handles_offsets_and_fractions() {
+        assert_eq!(
+            parse_iso8601_to_unix("2024-01-02T03:04:05+09:00"),
+            Some(1_704_132_245)
+        );
+        assert_eq!(
+            parse_iso8601_to_unix("2024-01-02T03:04:05Z"),
+            Some(1_704_164_645)
+        );
+        assert_eq!(
+            parse_iso8601_to_unix("2024-01-02T03:04:05.678+09:00"),
+            Some(1_704_132_245)
+        );
+        assert_eq!(parse_iso8601_to_unix("1970-01-01T09:00:00+09:00"), Some(0));
+        assert_eq!(parse_iso8601_to_unix("not a date"), None);
+        assert_eq!(parse_iso8601_to_unix("2024-01-02"), None);
+    }
+
+    #[test]
+    fn yt_dlp_date_to_unix_is_midnight_utc() {
+        assert_eq!(yt_dlp_date_to_unix("20240102"), Some(1_704_153_600));
+        assert_eq!(yt_dlp_date_to_unix("19700101"), Some(0));
+        assert_eq!(yt_dlp_date_to_unix("20240229"), Some(1_709_164_800));
+        assert_eq!(yt_dlp_date_to_unix("20230229"), None);
+        assert_eq!(yt_dlp_date_to_unix("20241301"), None);
+        assert_eq!(yt_dlp_date_to_unix("2024-01-02"), None);
+        assert_eq!(yt_dlp_date_to_unix(""), None);
     }
 
     #[test]
