@@ -77,7 +77,7 @@ describe('fetchRankingPage', () => {
       throw new Error('network down');
     });
     await expect(fetchRankingPage('4eet3ca4', 'hour', 1, deps)).rejects.toThrow('network down');
-    expect(deps.calls).toHaveLength(6); // 2 routes x 3 attempts
+    expect(deps.calls).toHaveLength(6);
     expect(deps.sleeps).toEqual([100, 200]);
   });
 

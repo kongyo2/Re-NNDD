@@ -1,7 +1,3 @@
-// Vendored from @kongyo2/nicoran-api v0.1.1 (MIT) — the parts of the library
-// the ranking page uses, copied into the app so the feature no longer depends
-// on the external package.
-
 export { extractAndParse, type ParseHtmlResult } from './ranking';
 
 export {
