@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, Semaphore};
@@ -183,7 +184,42 @@ where
         written += bytes.len() as u64;
     }
 
-    // 並列 fetch + index 順 write
+    // セグメントは完了したものからスプールディレクトリへ書き、メモリには
+    // 保持しない。序盤のセグメントが遅いと後続がメモリに溜まり続け、長尺
+    // では使用量が際限なく増えるため。連結は全セグメントが揃ってから
+    // index 順にストリーミングで行う。
+    let spool_dir = with_extension_suffix(tmp_path, ".segments");
+    let seg_result = fetch_segments_to_spool(client, media, options, &spool_dir, on_progress).await;
+    let seg_result = match seg_result {
+        Ok(()) => assemble_segments(&mut file, &spool_dir, media.segments.len()).await,
+        Err(error) => Err(error),
+    };
+    // スプールは成否によらず片付ける（失敗時に数百 MB のゴミを残さない）。
+    let _ = tokio::fs::remove_dir_all(&spool_dir).await;
+    written += seg_result?;
+    file.flush().await?;
+    drop(file);
+    tokio::fs::rename(tmp_path, &options.output_path).await?;
+    Ok(written)
+}
+
+/// 全セグメントを並列に取得し、完了したものからスプールディレクトリへ
+/// `{index}.seg` として書く。
+async fn fetch_segments_to_spool<F>(
+    client: &DomandClient,
+    media: &MediaPlaylist,
+    options: &DownloadOptions,
+    spool_dir: &Path,
+    on_progress: &mut F,
+) -> Result<(), ApiError>
+where
+    F: FnMut(Progress) + Send,
+{
+    if media.segments.is_empty() {
+        return Ok(());
+    }
+    tokio::fs::create_dir_all(spool_dir).await?;
+
     let raw = options.concurrency.unwrap_or(0);
     let concurrency = if raw == 0 {
         DEFAULT_CONCURRENCY
@@ -204,46 +240,100 @@ where
         let client_cloned = client.clone();
         let cache = Arc::clone(&key_cache);
         let segment = seg.clone();
+        let seg_path = spool_dir.join(format!("{idx}.seg"));
         set.spawn(async move {
             let _permit = permit_sem
                 .acquire_owned()
                 .await
                 .map_err(|e| ApiError::Downloader(format!("semaphore closed: {e}")))?;
             let bytes = fetch_one_segment(&client_cloned, &segment, idx, &cache).await?;
-            Ok::<(usize, Vec<u8>), ApiError>((idx, bytes))
+            let len = bytes.len() as u64;
+            tokio::fs::write(&seg_path, &bytes).await?;
+            Ok::<(usize, u64), ApiError>((idx, len))
         });
     }
 
-    let mut buffered: std::collections::BTreeMap<usize, Vec<u8>> = Default::default();
-    let mut next_to_write: usize = 0;
     while let Some(res) = set.join_next().await {
-        let (idx, bytes) =
+        let (idx, len) =
             res.map_err(|e| ApiError::Downloader(format!("segment task panicked: {e}")))??;
-        let len = bytes.len() as u64;
         on_progress(Progress::SegmentDone {
             index: idx,
             bytes: len,
         });
-        buffered.insert(idx, bytes);
-        while let Some(b) = buffered.remove(&next_to_write) {
-            file.write_all(&b).await?;
-            written += b.len() as u64;
-            next_to_write += 1;
-        }
     }
-    // ここに到達して buffered が空でないのは BUG（next_to_write が穴を持っている
-    // ことになる）なので保険として書き出すが、本来は到達しない。
-    for (_idx, b) in buffered.into_iter() {
-        file.write_all(&b).await?;
-        written += b.len() as u64;
+    Ok(())
+}
+
+/// スプールしたセグメントを index 順に `file` へ連結し、書いたバイト数を返す。
+async fn assemble_segments(
+    file: &mut tokio::fs::File,
+    spool_dir: &Path,
+    segment_count: usize,
+) -> Result<u64, ApiError> {
+    let mut written: u64 = 0;
+    for idx in 0..segment_count {
+        let mut seg_file = tokio::fs::File::open(spool_dir.join(format!("{idx}.seg"))).await?;
+        written += tokio::io::copy(&mut seg_file, file).await?;
     }
-    file.flush().await?;
-    drop(file);
-    tokio::fs::rename(tmp_path, &options.output_path).await?;
     Ok(written)
 }
 
+/// セグメント取得のリトライ間隔。1 セグメントの一時的な失敗でダウンロード
+/// 全体を落とさないためのもので、セグメント単位では粘りすぎないよう短めにする。
+const SEGMENT_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
+
+/// セグメント取得でやり直す価値のある失敗か（混雑・一時的なサーバー障害・
+/// 通信断）。`api::comment` の分類に倣う。Domand からのエラー応答は
+/// ステータスが `ServerError` に入るため、429 はそちらで拾う。
+fn is_transient_segment_error(error: &ApiError) -> bool {
+    match error {
+        ApiError::ServerError { status, .. } => matches!(status, 408 | 429 | 500..=599),
+        ApiError::Transport(e) => e.is_timeout() || e.is_connect(),
+        _ => false,
+    }
+}
+
 async fn fetch_one_segment(
+    client: &DomandClient,
+    segment: &Segment,
+    index: usize,
+    key_cache: &Arc<Mutex<HashMap<String, [u8; 16]>>>,
+) -> Result<Vec<u8>, ApiError> {
+    fetch_one_segment_with_retries(client, segment, index, key_cache, &SEGMENT_RETRY_DELAYS).await
+}
+
+async fn fetch_one_segment_with_retries(
+    client: &DomandClient,
+    segment: &Segment,
+    index: usize,
+    key_cache: &Arc<Mutex<HashMap<String, [u8; 16]>>>,
+    delays: &[Duration],
+) -> Result<Vec<u8>, ApiError> {
+    let mut attempt = 0;
+    loop {
+        match fetch_one_segment_once(client, segment, index, key_cache).await {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => {
+                let Some(delay) = delays.get(attempt) else {
+                    return Err(error);
+                };
+                if !is_transient_segment_error(&error) {
+                    return Err(error);
+                }
+                attempt += 1;
+                tracing::warn!(
+                    segment_index = index,
+                    attempt,
+                    error = %error,
+                    "segment fetch failed transiently; retrying"
+                );
+                tokio::time::sleep(*delay).await;
+            }
+        }
+    }
+}
+
+async fn fetch_one_segment_once(
     client: &DomandClient,
     segment: &Segment,
     index: usize,
@@ -545,5 +635,109 @@ mod tests {
             .unwrap()
             .ends_with("/audio.m3u8"));
         assert_eq!(picked.resolution, Some((1920, 1080)));
+    }
+
+    fn plain_segment(uri: String) -> Segment {
+        Segment {
+            uri,
+            duration_sec: 6.0,
+            byte_range: None,
+            key: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn segment_succeeds_after_transient_failures() {
+        let mut server = mockito::Server::new_async().await;
+        let base = server.url();
+        let flaky = server
+            .mock("GET", "/seg0.cmfv")
+            .with_status(500)
+            .expect(2)
+            .create_async()
+            .await;
+        let ok = server
+            .mock("GET", "/seg0.cmfv")
+            .with_status(200)
+            .with_body(vec![0xAAu8; 32])
+            .expect(1)
+            .create_async()
+            .await;
+        let session = Arc::new(SessionStore::default());
+        let client = DomandClient::new(session).unwrap();
+        let cache = Arc::new(Mutex::new(HashMap::new()));
+        let segment = plain_segment(format!("{base}/seg0.cmfv"));
+        let bytes = fetch_one_segment_with_retries(
+            &client,
+            &segment,
+            0,
+            &cache,
+            &[Duration::from_millis(10), Duration::from_millis(10)],
+        )
+        .await
+        .expect("third attempt succeeds");
+        assert_eq!(bytes, vec![0xAAu8; 32]);
+        flaky.assert_async().await;
+        ok.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn segment_gives_up_after_the_retry_budget() {
+        let mut server = mockito::Server::new_async().await;
+        let base = server.url();
+        let down = server
+            .mock("GET", "/seg0.cmfv")
+            .with_status(500)
+            .expect(3)
+            .create_async()
+            .await;
+        let session = Arc::new(SessionStore::default());
+        let client = DomandClient::new(session).unwrap();
+        let cache = Arc::new(Mutex::new(HashMap::new()));
+        let segment = plain_segment(format!("{base}/seg0.cmfv"));
+        let err = fetch_one_segment_with_retries(
+            &client,
+            &segment,
+            0,
+            &cache,
+            &[Duration::from_millis(10), Duration::from_millis(10)],
+        )
+        .await
+        .unwrap_err();
+        down.assert_async().await;
+        assert!(
+            matches!(err, ApiError::ServerError { status: 500, .. }),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn segment_does_not_retry_client_errors() {
+        let mut server = mockito::Server::new_async().await;
+        let base = server.url();
+        let missing = server
+            .mock("GET", "/seg0.cmfv")
+            .with_status(404)
+            .expect(1)
+            .create_async()
+            .await;
+        let session = Arc::new(SessionStore::default());
+        let client = DomandClient::new(session).unwrap();
+        let cache = Arc::new(Mutex::new(HashMap::new()));
+        let segment = plain_segment(format!("{base}/seg0.cmfv"));
+        let err = fetch_one_segment_with_retries(
+            &client,
+            &segment,
+            0,
+            &cache,
+            &[Duration::from_millis(10), Duration::from_millis(10)],
+        )
+        .await
+        .unwrap_err();
+        missing.assert_async().await;
+        assert!(
+            matches!(err, ApiError::ServerError { status: 404, .. }),
+            "{err:?}"
+        );
     }
 }
