@@ -225,7 +225,14 @@
   // ショートランキングは公式ランキング HTML (ジャンル+期間で出し分け) と違い、
   // niconico の検索 API (`/v2/search/video?selectContentType=short`) を裏で
   // 叩く別建ての取得経路。期間タブは利かないので隠す。
+  //
+  // 取得ごとに番号を振り、最後に始めた取得の結果だけを反映する。ジャンルや
+  // 期間を素早く切り替えたとき、遅れて返ってきた前の取得の結果 (やエラー) で
+  // 今の表示を上書きしないため。
+  let fetchSeq = 0;
+
   async function runFetch() {
+    const seq = ++fetchSeq;
     pending = true;
     error = null;
     try {
@@ -241,6 +248,7 @@
           page,
           pageSize: 50,
         });
+        if (seq !== fetchSeq) return;
         items = resp.items;
         hasNext = resp.hasNext;
         const sortLabel = SHORT_SORTS.find((s) => s.value === shortSort)?.label ?? shortSort;
@@ -249,6 +257,7 @@
       } else {
         const genreKey = GENRE_KEY_BY_NAME[genre];
         const parsed = await fetchRankingPage(genreKey, term, page);
+        if (seq !== fetchSeq) return;
         const ranking = parsed.data.response.$getTeibanRanking.data;
         items = ranking.items;
         hasNext = ranking.hasNext;
@@ -256,11 +265,12 @@
       }
       fetchedAt = new Date().toISOString();
     } catch (e) {
+      if (seq !== fetchSeq) return;
       error = String(e);
       items = [];
       hasNext = false;
     } finally {
-      pending = false;
+      if (seq === fetchSeq) pending = false;
     }
   }
 

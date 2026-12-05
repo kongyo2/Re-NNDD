@@ -660,7 +660,10 @@ pub struct YtdlpUpdateCheck {
 }
 
 fn now_unix() -> i64 {
-    chrono::Utc::now().timestamp()
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// 設定からチャンネルを読む。引数が来ていればそちらを優先。
