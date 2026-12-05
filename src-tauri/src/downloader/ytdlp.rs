@@ -112,6 +112,13 @@ const YTDLP_STATIC_ARGS: &[&str] = &[
     "ffmpeg:-movflags +faststart",
     "--progress-template",
     "nndd-progress:%(progress._percent_str)s",
+    // 再試行の間隔。既定は待ちなしで、429 / 5xx の混雑時に即時リトライを
+    // 繰り返してしまうため、HTTP・フラグメントとも間隔を空ける。
+    // 回数自体は既定（--retries / --fragment-retries ともに 10）のまま。
+    "--retry-sleep",
+    "http:3",
+    "--retry-sleep",
+    "fragment:3",
 ];
 
 async fn download_inner<F>(
@@ -460,6 +467,15 @@ mod tests {
         // 要望対応: メタデータ/サムネを mp4 に焼き込むフラグが必ず載っていること。
         assert!(YTDLP_STATIC_ARGS.contains(&"--embed-metadata"));
         assert!(YTDLP_STATIC_ARGS.contains(&"--embed-thumbnail"));
+    }
+
+    #[test]
+    fn static_args_space_out_retries() {
+        // 429 / 5xx への即時リトライを繰り返さないよう、再試行の間隔が
+        // HTTP・フラグメントとも明示されていること。
+        assert!(YTDLP_STATIC_ARGS.contains(&"--retry-sleep"));
+        assert!(YTDLP_STATIC_ARGS.contains(&"http:3"));
+        assert!(YTDLP_STATIC_ARGS.contains(&"fragment:3"));
     }
 
     #[test]
