@@ -606,6 +606,29 @@ impl NiconicoWatchClient {
         page: &WatchPageData,
         outputs: &[(String, String)],
     ) -> Result<HlsAccessRights, ApiError> {
+        match self.issue_hls(page, outputs).await {
+            Ok(hls) => Ok(hls),
+            Err(err) => {
+                if !is_stale_rights_failure(&err) {
+                    return Err(err);
+                }
+                tracing::warn!(
+                    video_id = %page.video.id,
+                    error = %err,
+                    "access-rights failed; dropping the domand_bid and retrying once with fresh watch data"
+                );
+                self.session.clear_domand_bid();
+                let fresh = self.fetch_watch_data(&page.video.id).await?;
+                self.issue_hls(&fresh, outputs).await
+            }
+        }
+    }
+
+    async fn issue_hls(
+        &self,
+        page: &WatchPageData,
+        outputs: &[(String, String)],
+    ) -> Result<HlsAccessRights, ApiError> {
         if let Some(pre) = page.preissued_hls.as_ref() {
             if self.session.domand_bid().is_some()
                 && !expires_within(pre.expire_time.as_deref(), PREISSUED_MIN_REMAINING_SECS)
@@ -689,9 +712,29 @@ impl NiconicoWatchClient {
         let bytes = response.bytes().await?;
 
         if !status.is_success() {
+            let status = status.as_u16();
+            let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
+            let error_code = nvapi_error_code(&bytes);
+            let reason_code = parsed
+                .as_ref()
+                .and_then(|v| v.pointer("/data/reasonCode"))
+                .and_then(Value::as_str)
+                .map(String::from);
+            if reason_code.is_some() || error_code.as_deref() == Some("MAINTENANCE") {
+                return Err(ApiError::WatchRefused {
+                    status,
+                    message: watch_refusal_message(
+                        status,
+                        error_code.as_deref(),
+                        reason_code.as_deref(),
+                    ),
+                    error_code,
+                    reason_code,
+                });
+            }
             let detail = String::from_utf8_lossy(&bytes).into_owned();
             return Err(ApiError::ServerError {
-                status: status.as_u16(),
+                status,
                 message: format!("HLS access-rights {status}: {detail}"),
             });
         }
@@ -896,6 +939,14 @@ impl WatchApi for NiconicoWatchClient {
         )
         .await
     }
+}
+
+fn is_stale_rights_failure(err: &ApiError) -> bool {
+    matches!(
+        err,
+        ApiError::ServerError { status, .. }
+            if *status == 401 || *status == 403 || (500..=599).contains(status)
+    )
 }
 
 fn capture_set_cookie(headers: &header::HeaderMap, name: &str) -> Option<String> {
@@ -2187,6 +2238,221 @@ mod tests {
         rights.assert_async().await;
         assert!(hls.content_url.ends_with("master.m3u8"));
         assert_eq!(session.domand_bid().as_deref(), Some("fresh"));
+    }
+
+    #[tokio::test]
+    async fn resolve_hls_retries_once_with_a_fresh_bid_after_a_rights_failure() {
+        let mut server = mockito::Server::new_async().await;
+        let stale = server
+            .mock("POST", "/v1/watch/sm41984256/access-rights/hls")
+            .match_query(mockito::Matcher::Any)
+            .match_header("cookie", "domand_bid=stale-bid")
+            .with_status(403)
+            .with_body(r#"{"meta":{"status":403,"errorCode":"FORBIDDEN"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let refetch = server
+            .mock("POST", "/v4/watch/sm41984256")
+            .with_status(200)
+            .with_header("set-cookie", "domand_bid=fresh-bid; Path=/")
+            .with_body(v4_body_with_hls("2000-01-01T00:00:00+00:00"))
+            .expect(1)
+            .create_async()
+            .await;
+        let fresh = server
+            .mock("POST", "/v1/watch/sm41984256/access-rights/hls")
+            .match_query(mockito::Matcher::Any)
+            .match_header("cookie", "domand_bid=fresh-bid")
+            .with_status(201)
+            .with_header("set-cookie", "domand_bid=fresh-bid; Path=/")
+            .with_body(r#"{"meta":{"status":201},"data":{"contentUrl":"https://delivery.domand.nicovideo.jp/x/master.m3u8","createTime":"a","expireTime":"b"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+
+        let session = Arc::new(SessionStore::empty());
+        session.set_domand_bid("stale-bid".into());
+        let client = client_for(&server, Arc::clone(&session));
+        let data =
+            parse_watch_v4_response(v4_body_with_hls("2000-01-01T00:00:00+00:00").as_bytes())
+                .unwrap();
+        let outputs = vec![(
+            "video-h264-720p".to_string(),
+            "audio-aac-192kbps".to_string(),
+        )];
+        let hls = client.resolve_hls(&data, &outputs).await.expect("retry");
+        stale.assert_async().await;
+        refetch.assert_async().await;
+        fresh.assert_async().await;
+        assert!(hls.content_url.ends_with("master.m3u8"));
+        assert_eq!(session.domand_bid().as_deref(), Some("fresh-bid"));
+    }
+
+    #[tokio::test]
+    async fn resolve_hls_gives_up_after_one_retry() {
+        let mut server = mockito::Server::new_async().await;
+        let stale = server
+            .mock("POST", "/v1/watch/sm41984256/access-rights/hls")
+            .match_query(mockito::Matcher::Any)
+            .match_header("cookie", "domand_bid=stale-bid")
+            .with_status(403)
+            .with_body(r#"{"meta":{"status":403,"errorCode":"FORBIDDEN"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let refetch = server
+            .mock("POST", "/v4/watch/sm41984256")
+            .with_status(200)
+            .with_header("set-cookie", "domand_bid=fresh-bid; Path=/")
+            .with_body(v4_body_with_hls("2000-01-01T00:00:00+00:00"))
+            .expect(1)
+            .create_async()
+            .await;
+        let fresh = server
+            .mock("POST", "/v1/watch/sm41984256/access-rights/hls")
+            .match_query(mockito::Matcher::Any)
+            .match_header("cookie", "domand_bid=fresh-bid")
+            .with_status(500)
+            .with_body("oops")
+            .expect(1)
+            .create_async()
+            .await;
+
+        let session = Arc::new(SessionStore::empty());
+        session.set_domand_bid("stale-bid".into());
+        let client = client_for(&server, Arc::clone(&session));
+        let data =
+            parse_watch_v4_response(v4_body_with_hls("2000-01-01T00:00:00+00:00").as_bytes())
+                .unwrap();
+        let outputs = vec![(
+            "video-h264-720p".to_string(),
+            "audio-aac-192kbps".to_string(),
+        )];
+        let err = client.resolve_hls(&data, &outputs).await.unwrap_err();
+        stale.assert_async().await;
+        refetch.assert_async().await;
+        fresh.assert_async().await;
+        assert!(
+            matches!(err, ApiError::ServerError { status: 500, .. }),
+            "{err:?}"
+        );
+        assert_eq!(session.domand_bid().as_deref(), Some("fresh-bid"));
+    }
+
+    #[tokio::test]
+    async fn resolve_hls_does_not_retry_a_refusal() {
+        let mut server = mockito::Server::new_async().await;
+        let refused = server
+            .mock("POST", "/v1/watch/sm41984256/access-rights/hls")
+            .match_query(mockito::Matcher::Any)
+            .with_status(403)
+            .with_body(r#"{"meta":{"status":403,"errorCode":"FORBIDDEN"},"data":{"reasonCode":"HARMFUL_VIDEO"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let refetch = server
+            .mock("POST", "/v4/watch/sm41984256")
+            .expect(0)
+            .create_async()
+            .await;
+
+        let session = Arc::new(SessionStore::empty());
+        session.set_domand_bid("stale-bid".into());
+        let client = client_for(&server, Arc::clone(&session));
+        let data =
+            parse_watch_v4_response(v4_body_with_hls("2000-01-01T00:00:00+00:00").as_bytes())
+                .unwrap();
+        let outputs = vec![(
+            "video-h264-720p".to_string(),
+            "audio-aac-192kbps".to_string(),
+        )];
+        let err = client.resolve_hls(&data, &outputs).await.unwrap_err();
+        refused.assert_async().await;
+        refetch.assert_async().await;
+        assert!(
+            matches!(
+                &err,
+                ApiError::WatchRefused {
+                    reason_code,
+                    ..
+                } if reason_code.as_deref() == Some("HARMFUL_VIDEO")
+            ),
+            "{err:?}"
+        );
+        assert_eq!(session.domand_bid().as_deref(), Some("stale-bid"));
+    }
+
+    #[tokio::test]
+    async fn resolve_hls_does_not_retry_a_bad_request() {
+        let mut server = mockito::Server::new_async().await;
+        let bad = server
+            .mock("POST", "/v1/watch/sm41984256/access-rights/hls")
+            .match_query(mockito::Matcher::Any)
+            .with_status(400)
+            .with_body(r#"{"meta":{"status":400,"errorCode":"INVALID_PARAMETER"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let refetch = server
+            .mock("POST", "/v4/watch/sm41984256")
+            .expect(0)
+            .create_async()
+            .await;
+
+        let session = Arc::new(SessionStore::empty());
+        session.set_domand_bid("stale-bid".into());
+        let client = client_for(&server, Arc::clone(&session));
+        let data =
+            parse_watch_v4_response(v4_body_with_hls("2000-01-01T00:00:00+00:00").as_bytes())
+                .unwrap();
+        let outputs = vec![(
+            "video-h264-720p".to_string(),
+            "audio-aac-192kbps".to_string(),
+        )];
+        let err = client.resolve_hls(&data, &outputs).await.unwrap_err();
+        bad.assert_async().await;
+        refetch.assert_async().await;
+        assert!(
+            matches!(err, ApiError::ServerError { status: 400, .. }),
+            "{err:?}"
+        );
+        assert_eq!(session.domand_bid().as_deref(), Some("stale-bid"));
+    }
+
+    #[tokio::test]
+    async fn resolve_hls_success_keeps_the_bid_and_skips_the_refetch() {
+        let mut server = mockito::Server::new_async().await;
+        let rights = server
+            .mock("POST", "/v1/watch/sm41984256/access-rights/hls")
+            .match_query(mockito::Matcher::Any)
+            .match_header("cookie", "domand_bid=playing-bid")
+            .with_status(201)
+            .with_body(r#"{"meta":{"status":201},"data":{"contentUrl":"https://delivery.domand.nicovideo.jp/x/master.m3u8","createTime":"a","expireTime":"b"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let refetch = server
+            .mock("POST", "/v4/watch/sm41984256")
+            .expect(0)
+            .create_async()
+            .await;
+
+        let session = Arc::new(SessionStore::empty());
+        session.set_domand_bid("playing-bid".into());
+        let client = client_for(&server, Arc::clone(&session));
+        let data =
+            parse_watch_v4_response(v4_body_with_hls("2000-01-01T00:00:00+00:00").as_bytes())
+                .unwrap();
+        let outputs = vec![(
+            "video-h264-720p".to_string(),
+            "audio-aac-192kbps".to_string(),
+        )];
+        let hls = client.resolve_hls(&data, &outputs).await.expect("rights");
+        rights.assert_async().await;
+        refetch.assert_async().await;
+        assert!(hls.content_url.ends_with("master.m3u8"));
+        assert_eq!(session.domand_bid().as_deref(), Some("playing-bid"));
     }
 
     #[tokio::test]

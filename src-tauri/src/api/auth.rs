@@ -93,6 +93,10 @@ impl SessionStore {
         write_trimmed(&self.domand_bid, value);
     }
 
+    pub fn clear_domand_bid(&self) {
+        *self.domand_bid.write() = None;
+    }
+
     pub fn domand_bid(&self) -> Option<String> {
         self.domand_bid.read().clone()
     }
@@ -323,5 +327,16 @@ mod tests {
             Some("user-bid"),
             "同じセッションの再設定では捨てない"
         );
+    }
+
+    #[test]
+    fn clear_domand_bid_keeps_the_session() {
+        let store = SessionStore::empty();
+        store.set("user_session_1_x".into());
+        store.set_domand_bid("bid".into());
+        store.clear_domand_bid();
+        assert_eq!(store.domand_bid(), None);
+        assert!(store.is_set());
+        assert_eq!(store.get().as_deref(), Some("user_session_1_x"));
     }
 }
