@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::LibraryError;
 use crate::library::videos::CommentRecord;
-
 use crate::util::time::now_unix_secs;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -17,26 +16,31 @@ pub struct CommentSnapshotRow {
     pub note: Option<String>,
 }
 
+impl CommentSnapshotRow {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            video_id: row.get(1)?,
+            taken_at: row.get(2)?,
+            is_initial: row.get::<_, i64>(3)? != 0,
+            comment_count: row.get(4)?,
+            note: row.get(5)?,
+        })
+    }
+}
+
+const SNAPSHOT_COLS: &str = "id, video_id, taken_at, is_initial, comment_count, note";
+
 pub fn list_snapshots(
     conn: &Connection,
     video_id: &str,
 ) -> Result<Vec<CommentSnapshotRow>, LibraryError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, video_id, taken_at, is_initial, comment_count, note \
-         FROM comment_snapshots WHERE video_id = ?1 \
-         ORDER BY taken_at DESC, id DESC",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {SNAPSHOT_COLS} FROM comment_snapshots WHERE video_id = ?1 \
+         ORDER BY taken_at DESC, id DESC"
+    ))?;
     let rows: Vec<CommentSnapshotRow> = stmt
-        .query_map(params![video_id], |row| {
-            Ok(CommentSnapshotRow {
-                id: row.get(0)?,
-                video_id: row.get(1)?,
-                taken_at: row.get(2)?,
-                is_initial: row.get::<_, i64>(3)? != 0,
-                comment_count: row.get(4)?,
-                note: row.get(5)?,
-            })
-        })?
+        .query_map(params![video_id], CommentSnapshotRow::from_row)?
         .collect::<Result<_, _>>()?;
     Ok(rows)
 }
@@ -56,19 +60,9 @@ pub fn get_snapshot(
     snapshot_id: i64,
 ) -> Result<Option<CommentSnapshotRow>, LibraryError> {
     conn.query_row(
-        "SELECT id, video_id, taken_at, is_initial, comment_count, note \
-         FROM comment_snapshots WHERE id = ?1",
+        &format!("SELECT {SNAPSHOT_COLS} FROM comment_snapshots WHERE id = ?1"),
         params![snapshot_id],
-        |row| {
-            Ok(CommentSnapshotRow {
-                id: row.get(0)?,
-                video_id: row.get(1)?,
-                taken_at: row.get(2)?,
-                is_initial: row.get::<_, i64>(3)? != 0,
-                comment_count: row.get(4)?,
-                note: row.get(5)?,
-            })
-        },
+        CommentSnapshotRow::from_row,
     )
     .optional()
     .map_err(Into::into)
@@ -125,8 +119,19 @@ pub fn take_snapshot(
     note: Option<&str>,
 ) -> Result<i64, LibraryError> {
     let tx = conn.transaction()?;
+    let snapshot_id = insert_snapshot(&tx, video_id, comments, note, now_unix_secs())?;
+    tx.commit()?;
+    Ok(snapshot_id)
+}
 
-    let existing: i64 = tx
+pub(crate) fn insert_snapshot(
+    conn: &Connection,
+    video_id: &str,
+    comments: &[CommentRecord],
+    note: Option<&str>,
+    taken_at: i64,
+) -> Result<i64, LibraryError> {
+    let existing: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM comment_snapshots WHERE video_id = ?1",
             params![video_id],
@@ -135,21 +140,15 @@ pub fn take_snapshot(
         .unwrap_or(0);
     let is_initial: i64 = i64::from(existing == 0);
 
-    tx.execute(
+    conn.execute(
         "INSERT INTO comment_snapshots (video_id, taken_at, is_initial, comment_count, note) \
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            video_id,
-            now_unix_secs(),
-            is_initial,
-            comments.len() as i64,
-            note,
-        ],
+        params![video_id, taken_at, is_initial, comments.len() as i64, note],
     )?;
-    let snapshot_id = tx.last_insert_rowid();
+    let snapshot_id = conn.last_insert_rowid();
 
     for c in comments {
-        tx.execute(
+        conn.execute(
             "INSERT INTO comments \
                 (snapshot_id, no, vpos_ms, content, mail, user_hash, is_owner, posted_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -165,7 +164,6 @@ pub fn take_snapshot(
             ],
         )?;
     }
-    tx.commit()?;
     Ok(snapshot_id)
 }
 

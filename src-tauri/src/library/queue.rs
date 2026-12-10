@@ -2,6 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::error::LibraryError;
+use crate::util::time::now_unix_secs;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -36,8 +37,6 @@ impl DownloadQueueItem {
 const SELECT_COLS: &str =
     "id, video_id, status, progress, error_message, scheduled_at, started_at, finished_at, retry_count";
 
-use crate::util::time::now_unix_secs;
-
 pub fn enqueue(
     conn: &Connection,
     video_id: &str,
@@ -64,19 +63,14 @@ pub fn get_by_id(conn: &Connection, id: i64) -> Result<Option<DownloadQueueItem>
     Ok(row)
 }
 
-fn select_queue_rows(
-    conn: &Connection,
-    tail: &str,
-) -> Result<Vec<DownloadQueueItem>, LibraryError> {
-    let mut stmt = conn.prepare(&format!("SELECT {SELECT_COLS} FROM download_queue {tail}"))?;
+pub fn list_all(conn: &Connection) -> Result<Vec<DownloadQueueItem>, LibraryError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {SELECT_COLS} FROM download_queue ORDER BY id DESC"
+    ))?;
     let rows = stmt
         .query_map([], DownloadQueueItem::from_row)?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
-}
-
-pub fn list_all(conn: &Connection) -> Result<Vec<DownloadQueueItem>, LibraryError> {
-    select_queue_rows(conn, "ORDER BY id DESC")
 }
 
 pub fn mark_status(conn: &Connection, id: i64, status: &str) -> Result<usize, LibraryError> {

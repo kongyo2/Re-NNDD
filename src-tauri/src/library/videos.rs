@@ -2,6 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::error::LibraryError;
+use crate::library::snapshots;
 use crate::util::time::now_unix_secs;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -60,7 +61,8 @@ pub fn ingest_downloaded(
 
     upsert_video_with_tx(&tx, payload.video, now)?;
     replace_tags_with_tx(&tx, &payload.video.id, "official", payload.tags)?;
-    let snapshot_id = create_snapshot_with_tx(&tx, &payload.video.id, payload.comments, now)?;
+    let snapshot_id =
+        snapshots::insert_snapshot(&tx, &payload.video.id, payload.comments, None, now)?;
 
     tx.commit()?;
     Ok(snapshot_id)
@@ -261,46 +263,6 @@ fn replace_tags_with_tx(
         )?;
     }
     Ok(())
-}
-
-fn create_snapshot_with_tx(
-    tx: &rusqlite::Transaction<'_>,
-    video_id: &str,
-    comments: &[CommentRecord],
-    now: i64,
-) -> Result<i64, LibraryError> {
-    let existing: i64 = tx
-        .query_row(
-            "SELECT COUNT(*) FROM comment_snapshots WHERE video_id = ?1",
-            params![video_id],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-    let is_initial: i64 = if existing == 0 { 1 } else { 0 };
-    tx.execute(
-        "INSERT INTO comment_snapshots (video_id, taken_at, is_initial, comment_count) \
-         VALUES (?1, ?2, ?3, ?4)",
-        params![video_id, now, is_initial, comments.len() as i64],
-    )?;
-    let snapshot_id = tx.last_insert_rowid();
-    for c in comments {
-        tx.execute(
-            "INSERT INTO comments \
-                (snapshot_id, no, vpos_ms, content, mail, user_hash, is_owner, posted_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                snapshot_id,
-                c.no,
-                c.vpos_ms,
-                c.content,
-                c.mail,
-                c.user_hash,
-                c.is_owner as i64,
-                c.posted_at,
-            ],
-        )?;
-    }
-    Ok(snapshot_id)
 }
 
 #[cfg(test)]
