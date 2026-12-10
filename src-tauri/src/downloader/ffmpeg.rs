@@ -50,7 +50,7 @@ pub async fn remux(
     output: &Path,
 ) -> Result<MuxOutcome, ApiError> {
     let ff = tools::ffmpeg(app);
-    if matches!(ff.source, tools::BinarySource::NotFound) {
+    if !ff.is_found() {
         return Ok(MuxOutcome::FfmpegNotFound);
     }
     if output.exists() {
@@ -92,7 +92,7 @@ pub async fn extract_frame(
     seek_sec: f64,
 ) -> Option<Vec<u8>> {
     let ff = tools::ffmpeg(app);
-    if matches!(ff.source, tools::BinarySource::NotFound) {
+    if !ff.is_found() {
         return None;
     }
 
@@ -149,7 +149,7 @@ pub async fn extract_frame_from_url(
     seek_sec: f64,
 ) -> Option<Vec<u8>> {
     let ff = tools::ffmpeg(app);
-    if matches!(ff.source, tools::BinarySource::NotFound) {
+    if !ff.is_found() {
         return None;
     }
     let cookie_header = session_cookie_header(app);
@@ -222,7 +222,7 @@ pub struct ProbeInfo {
 
 pub async fn probe_video(app: Option<&tauri::AppHandle>, video: &Path) -> Option<ProbeInfo> {
     let ff = tools::ffmpeg(app);
-    if matches!(ff.source, tools::BinarySource::NotFound) {
+    if !ff.is_found() {
         return None;
     }
     let mut cmd = tools::tokio_command(&ff.command);

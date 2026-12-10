@@ -54,7 +54,7 @@ pub(super) async fn check_update_inner(
     app: &tauri::AppHandle,
 ) -> Result<YtdlpUpdateCheck> {
     let current = tools::ytdlp(Some(app));
-    let current_version = if matches!(current.source, tools::BinarySource::NotFound) {
+    let current_version = if !current.is_found() {
         None
     } else {
         probe_version(&current.command).await
@@ -64,12 +64,11 @@ pub(super) async fn check_update_inner(
     let managed_installed = managed.as_ref().is_some_and(|p| p.is_file());
 
     let fallback = fallback_resolved(app);
-    let fallback_version =
-        if managed_installed && !matches!(fallback.source, tools::BinarySource::NotFound) {
-            probe_version(&fallback.command).await
-        } else {
-            None
-        };
+    let fallback_version = if managed_installed && fallback.is_found() {
+        probe_version(&fallback.command).await
+    } else {
+        None
+    };
     let fallback_is_newer = match (&fallback_version, &current_version) {
         (Some(f), Some(c)) => f > c,
         _ => false,

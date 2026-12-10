@@ -252,7 +252,7 @@ async fn fetch_series_videos_via_ytdlp(
         ));
     };
     let yt = tools::ytdlp(app);
-    if matches!(yt.source, tools::BinarySource::NotFound) {
+    if !yt.is_found() {
         return Err(AppError::Other(
             "yt-dlp が見つかりません。インストールしてください。".into(),
         ));
