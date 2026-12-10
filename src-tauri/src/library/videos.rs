@@ -100,6 +100,93 @@ pub fn get_video(conn: &Connection, video_id: &str) -> Result<Option<VideoRecord
     Ok(row)
 }
 
+#[derive(Debug, Clone)]
+pub struct LocalPlaybackRow {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub duration_sec: i64,
+    pub uploader_id: Option<String>,
+    pub uploader_name: Option<String>,
+    pub uploader_type: Option<String>,
+    pub view_count: Option<i64>,
+    pub comment_count: Option<i64>,
+    pub mylist_count: Option<i64>,
+    pub posted_at: Option<i64>,
+    pub thumbnail_url: Option<String>,
+    pub video_path: Option<String>,
+    pub is_short: bool,
+}
+
+pub fn get_local_playback_row(
+    conn: &Connection,
+    video_id: &str,
+) -> rusqlite::Result<Option<LocalPlaybackRow>> {
+    conn.query_row(
+        "SELECT id, title, description, duration_sec, uploader_id, uploader_name, uploader_type, \
+                view_count, comment_count, mylist_count, posted_at, thumbnail_url, video_path, is_short \
+         FROM videos WHERE id = ?1",
+        params![video_id],
+        |row| {
+            Ok(LocalPlaybackRow {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                description: row.get(2)?,
+                duration_sec: row.get(3)?,
+                uploader_id: row.get(4)?,
+                uploader_name: row.get(5)?,
+                uploader_type: row.get(6)?,
+                view_count: row.get(7)?,
+                comment_count: row.get(8)?,
+                mylist_count: row.get(9)?,
+                posted_at: row.get(10)?,
+                thumbnail_url: row.get(11)?,
+                video_path: row.get(12)?,
+                is_short: row.get::<_, i64>(13)? != 0,
+            })
+        },
+    )
+    .optional()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredMedia {
+    pub video_path: Option<String>,
+    pub resolution: Option<String>,
+    pub duration_sec: i64,
+}
+
+pub fn get_stored_media(
+    conn: &Connection,
+    video_id: &str,
+) -> rusqlite::Result<Option<StoredMedia>> {
+    conn.query_row(
+        "SELECT video_path, resolution, duration_sec FROM videos WHERE id = ?1",
+        params![video_id],
+        |row| {
+            Ok(StoredMedia {
+                video_path: row.get(0)?,
+                resolution: row.get(1)?,
+                duration_sec: row.get(2)?,
+            })
+        },
+    )
+    .optional()
+}
+
+pub fn is_downloaded(conn: &Connection, video_id: &str) -> bool {
+    conn.query_row(
+        "SELECT COUNT(*) > 0 FROM videos WHERE id = ?1 AND video_path IS NOT NULL",
+        params![video_id],
+        |row| row.get(0),
+    )
+    .unwrap_or(false)
+}
+
+pub fn delete_video(conn: &Connection, video_id: &str) -> rusqlite::Result<usize> {
+    conn.execute("DELETE FROM videos WHERE id = ?1", params![video_id])
+}
+
 fn upsert_video_with_tx(
     tx: &rusqlite::Transaction<'_>,
     v: &VideoRecord,

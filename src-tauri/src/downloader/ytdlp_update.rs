@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use tauri::State;
 use tokio::io::AsyncWriteExt;
 
+use crate::downloader::tasks::DownloadTasks;
 use crate::downloader::tools;
 use crate::error::{ApiError, AppError, Result};
 use crate::library::db::LibraryHandle;
@@ -635,7 +636,7 @@ pub async fn ytdlp_install_update(
     channel: Option<String>,
     library: State<'_, Arc<LibraryHandle>>,
     state: State<'_, Arc<YtdlpUpdateState>>,
-    tasks: State<'_, crate::commands::DownloadTasks>,
+    tasks: State<'_, DownloadTasks>,
     app: tauri::AppHandle,
 ) -> Result<YtdlpInstallResult> {
     let channel = resolve_channel(channel, &library).await;
@@ -647,7 +648,7 @@ async fn install_update_inner(
     channel: UpdateChannel,
     library: &LibraryHandle,
     state: &Arc<YtdlpUpdateState>,
-    tasks: &crate::commands::DownloadTasks,
+    tasks: &DownloadTasks,
     app: &tauri::AppHandle,
 ) -> Result<YtdlpInstallResult> {
     let Some(_swap) = tasks.try_begin_binary_swap() else {
@@ -801,7 +802,7 @@ pub async fn ytdlp_update_status(
 #[tauri::command]
 pub async fn ytdlp_remove_managed(
     library: State<'_, Arc<LibraryHandle>>,
-    tasks: State<'_, crate::commands::DownloadTasks>,
+    tasks: State<'_, DownloadTasks>,
     app: tauri::AppHandle,
 ) -> Result<bool> {
     let Some(_swap) = tasks.try_begin_binary_swap() else {
@@ -833,7 +834,7 @@ pub fn spawn_auto_check(
     app: tauri::AppHandle,
     library: Arc<LibraryHandle>,
     state: Arc<YtdlpUpdateState>,
-    tasks: crate::commands::DownloadTasks,
+    tasks: DownloadTasks,
 ) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(5)).await;

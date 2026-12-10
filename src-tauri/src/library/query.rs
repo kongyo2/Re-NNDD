@@ -372,14 +372,17 @@ pub fn query_videos(conn: &Connection, q: &LibraryQuery) -> Result<QueryResult, 
     })
 }
 
+pub fn count_downloaded_videos(conn: &Connection) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM videos WHERE video_path IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
+
 pub fn get_stats(conn: &Connection) -> Result<LibraryStats, LibraryError> {
-    let total_videos: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM videos WHERE video_path IS NOT NULL",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
+    let total_videos = count_downloaded_videos(conn);
 
     let total_duration_sec: i64 = conn
         .query_row(

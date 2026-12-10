@@ -41,6 +41,16 @@ pub fn list_snapshots(
     Ok(rows)
 }
 
+pub fn latest_snapshot_id(conn: &Connection, video_id: &str) -> Option<i64> {
+    conn.query_row(
+        "SELECT id FROM comment_snapshots WHERE video_id = ?1 \
+         ORDER BY taken_at DESC, id DESC LIMIT 1",
+        params![video_id],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
 pub fn get_snapshot(
     conn: &Connection,
     snapshot_id: i64,
