@@ -18,6 +18,7 @@
     type Storyboard,
   } from '$lib/api';
   import { quickDownload } from '$lib/quickDownload';
+  import { createFlash } from '$lib/flash.svelte';
   import { formatDate, formatDuration, formatNumber, videoUrl } from '$lib/format';
   import type { PlaybackPayload, PlayerComment, WatchOwner } from '$lib/player/types';
   import { fetchRelatedVideos } from '$lib/relatedVideos';
@@ -365,16 +366,7 @@
   }
 
   let dlPending = $state(false);
-  let dlMsg = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  let dlMsgTimer: ReturnType<typeof setTimeout> | null = null;
-  function showDlMsg(kind: 'ok' | 'error', text: string) {
-    dlMsg = { kind, text };
-    if (dlMsgTimer) clearTimeout(dlMsgTimer);
-    dlMsgTimer = setTimeout(() => {
-      dlMsg = null;
-      dlMsgTimer = null;
-    }, 4000);
-  }
+  const dlMsg = createFlash<{ kind: 'ok' | 'error'; text: string }>(4000);
   function openPipForCurrentVideo(): boolean {
     if (!payload) return false;
     if (miniPlayer.active && miniPlayer.source?.videoId === payload.videoId) return false;
@@ -469,7 +461,7 @@
     dlPending = true;
     try {
       const r = await quickDownload(id);
-      showDlMsg(r.ok ? 'ok' : 'error', r.message);
+      dlMsg.show({ kind: r.ok ? 'ok' : 'error', text: r.message });
     } finally {
       dlPending = false;
     }
@@ -534,8 +526,8 @@
       </div>
     {/if}
   </div>
-  {#if dlMsg}
-    <div class="dl-msg {dlMsg.kind}">{dlMsg.text}</div>
+  {#if dlMsg.value}
+    <div class="dl-msg {dlMsg.value.kind}">{dlMsg.value.text}</div>
   {/if}
 
   <QueueBanner videoId={payload?.video.id ?? videoId} />

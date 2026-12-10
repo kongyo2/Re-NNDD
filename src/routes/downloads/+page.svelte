@@ -10,6 +10,7 @@
     type DownloadStatus,
   } from '$lib/api';
   import { formatDate } from '$lib/format';
+  import { createFlash } from '$lib/flash.svelte';
 
   let items = $state<DownloadQueueItem[]>([]);
   let loading = $state(false);
@@ -17,15 +18,12 @@
 
   let videoIdInput = $state('');
   let enqueueing = $state(false);
-  let toast = $state<string | null>(null);
-  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  const toast = createFlash<string>(2200);
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   function showToast(msg: string) {
-    toast = msg;
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = null), 2200);
+    toast.show(msg);
   }
 
   async function refresh() {
@@ -123,7 +121,7 @@
 
   onDestroy(() => {
     if (pollTimer) clearInterval(pollTimer);
-    if (toastTimer) clearTimeout(toastTimer);
+    toast.dispose();
   });
 </script>
 
@@ -213,8 +211,8 @@
     </table>
   {/if}
 
-  {#if toast}
-    <div class="toast" role="status">{toast}</div>
+  {#if toast.value}
+    <div class="toast" role="status">{toast.value}</div>
   {/if}
 </section>
 
