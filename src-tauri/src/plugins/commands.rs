@@ -7,12 +7,12 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::error::{AppError, Result};
 use crate::library::db::LibraryHandle;
-use crate::library::now_unix_secs;
 use crate::plugins::installer;
 use crate::plugins::manifest::PluginManifest;
 use crate::plugins::registry;
 use crate::plugins::runtime::PluginRuntime;
 use crate::plugins::DispatchError;
+use crate::util::time::now_unix_secs;
 
 static COMMAND_LOCK: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
 

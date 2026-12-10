@@ -1,83 +1,32 @@
 use async_trait::async_trait;
 use rand::Rng;
-use regex::Regex;
 use reqwest::header;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashSet, sync::OnceLock, time::Duration};
+use std::{collections::HashSet, time::Duration};
 
 use crate::api::auth::SessionStore;
+use crate::api::nvapi::{self, NICOVIDEO_REFERER, NVAPI_BASE};
 use crate::api::storyboard::{Storyboard, StoryboardAccess};
 use crate::error::ApiError;
+use crate::util::html::html_unescape;
+use crate::util::json::{bool_at, json_value_as_i64, json_value_as_id_string, non_empty_str};
+use crate::util::static_regex;
 
 const WATCH_URL_BASE: &str = "https://www.nicovideo.jp/watch/";
-const NVAPI_BASE: &str = "https://nvapi.nicovideo.jp";
-const NICOVIDEO_ORIGIN: &str = "https://www.nicovideo.jp";
-pub(crate) const FRONTEND_ID: &str = "6";
-pub(crate) const FRONTEND_VERSION: &str = "0";
-pub(crate) const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
-    (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PREISSUED_MIN_REMAINING_SECS: i64 = 120;
 
-fn meta_regex() -> &'static Regex {
-    #[allow(clippy::expect_used)]
-    fn build() -> Regex {
-        Regex::new(r#"<meta name="server-response" content="([^"]*)""#)
-            .expect("static regex compiles")
-    }
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(build)
-}
+static_regex!(
+    meta_regex,
+    r#"<meta name="server-response" content="([^"]*)""#
+);
 
-pub fn html_unescape(s: &str) -> String {
-    let intermediate = s
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&");
-    fn numref_regex() -> &'static Regex {
-        #[allow(clippy::expect_used)]
-        fn build() -> Regex {
-            Regex::new(r"&#(x?[0-9a-fA-F]+);").expect("static regex compiles")
-        }
-        static RE: OnceLock<Regex> = OnceLock::new();
-        RE.get_or_init(build)
-    }
-    let re = numref_regex();
-    let mut result = String::with_capacity(intermediate.len());
-    let mut last = 0;
-    for cap in re.captures_iter(&intermediate) {
-        let Some(m) = cap.get(0) else { continue };
-        let Some(num_match) = cap.get(1) else {
-            continue;
-        };
-        let num_str = num_match.as_str();
-        let code_point = if let Some(hex) = num_str
-            .strip_prefix('x')
-            .or_else(|| num_str.strip_prefix('X'))
-        {
-            u32::from_str_radix(hex, 16).ok()
-        } else {
-            num_str.parse::<u32>().ok()
-        };
-        result.push_str(&intermediate[last..m.start()]);
-        if let Some(cp) = code_point {
-            if let Some(ch) = char::from_u32(cp) {
-                result.push(ch);
-            } else {
-                result.push_str(m.as_str());
-            }
-        } else {
-            result.push_str(m.as_str());
-        }
-        last = m.end();
-    }
-    result.push_str(&intermediate[last..]);
-    result
+pub fn server_response_meta(html: &str) -> Option<&str> {
+    meta_regex()
+        .captures(html)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str())
 }
 
 pub(crate) fn random_action_track_id() -> String {
@@ -355,12 +304,7 @@ impl NiconicoWatchClient {
         nvapi_base: &str,
         session: std::sync::Arc<SessionStore>,
     ) -> Result<Self, ApiError> {
-        let http = reqwest::Client::builder()
-            .user_agent(BROWSER_UA)
-            .gzip(true)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            .build()?;
+        let http = nvapi::build_http_with_timeouts(nvapi::CONNECT_TIMEOUT, REQUEST_TIMEOUT)?;
         Ok(Self {
             http,
             watch_base: watch_base.to_string(),
@@ -371,15 +315,7 @@ impl NiconicoWatchClient {
     }
 
     fn v4_post(&self, url: &str) -> reqwest::RequestBuilder {
-        self.http
-            .post(url)
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json")
-            .header(header::REFERER, format!("{NICOVIDEO_ORIGIN}/"))
-            .header("X-Frontend-Id", FRONTEND_ID)
-            .header("X-Frontend-Version", FRONTEND_VERSION)
-            .header("X-Request-With", NICOVIDEO_ORIGIN)
-            .header("X-Niconico-Language", "ja-jp")
+        nvapi::with_watch_api_headers(self.http.post(url))
     }
 
     pub async fn fetch_watch_data(&self, video_id: &str) -> Result<WatchPageData, ApiError> {
@@ -518,7 +454,7 @@ impl NiconicoWatchClient {
             .await
             .map_err(|e| LazyFailure::Other(e.into()))?;
         if !status.is_success() {
-            if nvapi_error_code(&bytes).as_deref() == Some("KEY_EXPIRED") {
+            if nvapi::error_code(&bytes).as_deref() == Some("KEY_EXPIRED") {
                 return Err(LazyFailure::KeyExpired);
             }
             return Err(LazyFailure::Other(watch_http_error(
@@ -653,16 +589,12 @@ impl NiconicoWatchClient {
             "outputs": outputs,
         });
 
-        let mut request = self
-            .http
-            .post(&url)
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json;charset=utf-8")
-            .header("X-Access-Right-Key", access_right_key)
-            .header("X-Frontend-Id", FRONTEND_ID)
-            .header("X-Frontend-Version", FRONTEND_VERSION)
-            .header("X-Request-With", "nicovideo")
-            .header("X-Niconico-Language", "ja-jp");
+        let mut request = nvapi::with_access_rights_headers(
+            self.http
+                .post(&url)
+                .header(header::CONTENT_TYPE, "application/json"),
+            access_right_key,
+        );
         let mut cookie_parts = Vec::with_capacity(2);
         if with_session {
             if let Some(cookie) = self.session.session_cookie() {
@@ -737,24 +669,15 @@ impl NiconicoWatchClient {
             self.hls_base,
             urlencoding_simple(&action_track_id)
         );
-        let mut request = self
-            .http
-            .post(&url)
-            .header(header::ACCEPT, "application/json;charset=utf-8")
-            .header("X-Access-Right-Key", access_right_key)
-            .header("X-Frontend-Id", FRONTEND_ID)
-            .header("X-Frontend-Version", FRONTEND_VERSION)
-            .header("X-Request-With", "nicovideo")
-            .header("X-Niconico-Language", "ja-jp");
-        if let Some(cookie) = self.session.session_cookie() {
-            request = request.header(header::COOKIE, cookie);
-        }
-        let response = request.send().await?;
+        let request = nvapi::with_access_rights_headers(self.http.post(&url), access_right_key);
+        let response = nvapi::with_cookie(request, self.session.session_cookie())
+            .send()
+            .await?;
         let status = response.status();
         let bytes = response.bytes().await?;
         if !status.is_success() {
-            let detail = nvapi_error_code(&bytes)
-                .unwrap_or_else(|| String::from_utf8_lossy(&bytes).chars().take(200).collect());
+            let detail =
+                nvapi::error_code(&bytes).unwrap_or_else(|| nvapi::body_preview(&bytes, 200));
             return Err(ApiError::ServerError {
                 status: status.as_u16(),
                 message: format!("storyboard access-rights {status}: {detail}"),
@@ -772,7 +695,7 @@ impl NiconicoWatchClient {
             .http
             .get(url)
             .header(header::ACCEPT, "application/json")
-            .header(header::REFERER, format!("{NICOVIDEO_ORIGIN}/"))
+            .header(header::REFERER, NICOVIDEO_REFERER)
             .send()
             .await?;
         let status = response.status();
@@ -882,18 +805,10 @@ fn expires_within(expire_time: Option<&str>, secs: i64) -> bool {
     let Some(raw) = expire_time else {
         return false;
     };
-    match time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339) {
-        Ok(at) => at.unix_timestamp() - time::OffsetDateTime::now_utc().unix_timestamp() < secs,
-        Err(_) => false,
+    match crate::util::time::parse_rfc3339(raw) {
+        Some(at) => at.unix_timestamp() - time::OffsetDateTime::now_utc().unix_timestamp() < secs,
+        None => false,
     }
-}
-
-fn nvapi_error_code(body: &[u8]) -> Option<String> {
-    let value: Value = serde_json::from_slice(body).ok()?;
-    value
-        .pointer("/meta/errorCode")
-        .and_then(Value::as_str)
-        .map(String::from)
 }
 
 fn watch_http_error(label: &str, status: u16, body: &[u8]) -> ApiError {
@@ -919,7 +834,7 @@ fn watch_http_error(label: &str, status: u16, body: &[u8]) -> ApiError {
             reason_code,
         };
     }
-    let detail: String = String::from_utf8_lossy(body).chars().take(300).collect();
+    let detail = nvapi::body_preview(body, 300);
     ApiError::ServerError {
         status,
         message: format!("{label} returned {status}: {detail}"),
@@ -1020,13 +935,9 @@ pub(crate) fn ensure_valid_video_id(video_id: &str) -> Result<(), ApiError> {
 }
 
 pub fn parse_watch_html(html: &str) -> Result<WatchPageData, ApiError> {
-    let captures = meta_regex().captures(html).ok_or_else(|| {
+    let raw = server_response_meta(html).ok_or_else(|| {
         ApiError::ResponseShape("watch page missing <meta name=\"server-response\">".into())
     })?;
-    let raw = captures
-        .get(1)
-        .ok_or_else(|| ApiError::ResponseShape("server-response capture group missing".into()))?
-        .as_str();
     let decoded = html_unescape(raw);
     let value: Value = serde_json::from_str(&decoded)
         .map_err(|e| ApiError::ResponseShape(format!("server-response JSON parse failed: {e}")))?;
@@ -1069,21 +980,6 @@ pub fn normalize_owner_id(kind: &str, raw: &str) -> String {
         }
     }
     raw.to_string()
-}
-
-fn non_empty_str(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-}
-
-fn bool_at(value: &Value, pointer: &str) -> bool {
-    value
-        .pointer(pointer)
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
 }
 
 fn project_watch_v4(data: &Value) -> Result<WatchPageData, ApiError> {
@@ -1330,12 +1226,6 @@ fn parse_json_array<T>(
     arr.iter().filter_map(parse_item).collect()
 }
 
-pub fn json_value_as_id_string(v: &Value) -> Option<String> {
-    v.as_i64()
-        .map(|n| n.to_string())
-        .or_else(|| v.as_str().map(String::from))
-}
-
 fn parse_tags(value: Option<&Value>) -> Vec<VideoTag> {
     parse_json_array(value, |node| {
         Some(VideoTag {
@@ -1458,10 +1348,7 @@ fn parse_lazy_series(node: &Value) -> Option<SeriesInfo> {
         return None;
     }
     Some(SeriesInfo {
-        id: node.get("id").and_then(|v| {
-            v.as_i64()
-                .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
-        })?,
+        id: node.get("id").and_then(json_value_as_i64)?,
         title: node.get("title").and_then(Value::as_str)?.to_string(),
         description: non_empty_str(node.get("description")),
         thumbnail_url: non_empty_str(node.get("thumbnailUrl")),

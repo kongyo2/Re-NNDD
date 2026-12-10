@@ -6,6 +6,7 @@ pub mod library;
 pub mod local_server;
 pub mod login_window;
 pub mod plugins;
+pub mod util;
 
 use std::sync::Arc;
 

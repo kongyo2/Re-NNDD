@@ -2,6 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::error::LibraryError;
+use crate::util::time::now_unix_secs;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -50,20 +51,12 @@ pub struct IngestPayload<'a> {
     pub comments: &'a [CommentRecord],
 }
 
-fn now_unix() -> i64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 pub fn ingest_downloaded(
     conn: &mut Connection,
     payload: &IngestPayload<'_>,
 ) -> Result<i64, LibraryError> {
     let tx = conn.transaction()?;
-    let now = now_unix();
+    let now = now_unix_secs();
 
     upsert_video_with_tx(&tx, payload.video, now)?;
     replace_tags_with_tx(&tx, &payload.video.id, "official", payload.tags)?;

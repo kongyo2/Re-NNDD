@@ -36,7 +36,7 @@ impl DownloadQueueItem {
 const SELECT_COLS: &str =
     "id, video_id, status, progress, error_message, scheduled_at, started_at, finished_at, retry_count";
 
-use super::now_unix_secs as now_unix;
+use crate::util::time::now_unix_secs;
 
 pub fn enqueue(
     conn: &Connection,
@@ -80,7 +80,7 @@ pub fn list_all(conn: &Connection) -> Result<Vec<DownloadQueueItem>, LibraryErro
 }
 
 pub fn mark_status(conn: &Connection, id: i64, status: &str) -> Result<usize, LibraryError> {
-    let now = now_unix();
+    let now = now_unix_secs();
     let updated = match status {
         "downloading" => conn.execute(
             "UPDATE download_queue SET status = ?1, started_at = COALESCE(started_at, ?2) \
@@ -110,7 +110,7 @@ pub fn update_progress(conn: &Connection, id: i64, progress: f64) -> Result<usiz
 }
 
 pub fn mark_error(conn: &Connection, id: i64, message: &str) -> Result<usize, LibraryError> {
-    let now = now_unix();
+    let now = now_unix_secs();
     let updated = conn.execute(
         "UPDATE download_queue SET status = 'error', error_message = ?1, finished_at = ?2 \
          WHERE id = ?3",

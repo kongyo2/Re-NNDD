@@ -13,8 +13,8 @@ use crate::api::comment::{Comment, CommentApi, ThreadsClient};
 use crate::api::search::{NvapiSearchClient, SearchApi, SnapshotSearchClient};
 use crate::api::types::{SearchQuery, SearchResponse};
 use crate::api::video::{
-    json_value_as_id_string, playback_unavailable_message, quality_candidates, NiconicoWatchClient,
-    NvCommentSetup, SeriesInfo, WatchGenre, WatchOwner, WatchVideoMeta,
+    playback_unavailable_message, quality_candidates, NiconicoWatchClient, NvCommentSetup,
+    SeriesInfo, WatchGenre, WatchOwner, WatchVideoMeta,
 };
 use crate::downloader::tools;
 use crate::downloader::ytdlp as ytdlp_mod;
@@ -26,6 +26,7 @@ use crate::library::settings;
 use crate::library::snapshots;
 use crate::library::videos::{self, CommentRecord, IngestPayload, TagRecord, VideoRecord};
 use crate::local_server::LocalServer;
+use crate::util::json::json_value_as_id_string;
 
 #[derive(Default)]
 struct TaskState {
@@ -1323,13 +1324,8 @@ fn extract_series_items_from_nvapi(meta_json: &serde_json::Value) -> Vec<UserVid
 }
 
 fn extract_series_videos_from_html(html: &str) -> Vec<UserVideoItem> {
-    let re = regex::Regex::new(r#"<meta name="server-response" content="([^"]*)""#).ok();
-    let raw = re
-        .as_ref()
-        .and_then(|r| r.captures(html).and_then(|c| c.get(1)).map(|m| m.as_str()));
-
-    let json_str = match raw {
-        Some(s) => crate::api::video::html_unescape(s),
+    let json_str = match crate::api::video::server_response_meta(html) {
+        Some(s) => crate::util::html::html_unescape(s),
         None => return Vec::new(),
     };
 
@@ -2859,7 +2855,7 @@ pub async fn burnin_start(
     tokio::fs::create_dir_all(&exports_dir)
         .await
         .map_err(|e| AppError::Other(format!("create exports dir: {e}")))?;
-    let stamp = crate::library::now_unix_secs();
+    let stamp = crate::util::time::now_unix_secs();
     let seq = BURNIN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let output_path = exports_dir.join(format!("{video_id}_{stamp}_{seq}.mp4"));
 

@@ -1,13 +1,15 @@
 use async_trait::async_trait;
-use reqwest::{header, StatusCode};
+use reqwest::StatusCode;
 use serde_json::Value;
 use url::Url;
 
+use crate::api::nvapi::{self, NVAPI_BASE};
 use crate::api::types::{
     SearchField, SearchHit, SearchMeta, SearchQuery, SearchResponse, SearchTarget, SortDirection,
     SortSpec,
 };
 use crate::error::ApiError;
+use crate::util::json::json_value_as_i64;
 
 pub const MAX_OFFSET: u32 = 100_000;
 pub const MAX_LIMIT: u32 = 100;
@@ -16,12 +18,7 @@ pub const MAX_CONTEXT_LEN: usize = 40;
 const PRODUCTION_BASE: &str = "https://snapshot.search.nicovideo.jp";
 const SEARCH_PATH: &str = "/api/v2/snapshot/video/contents/search";
 
-const NVAPI_BASE: &str = "https://nvapi.nicovideo.jp";
 const NVAPI_SEARCH_PATH: &str = "/v2/search/video";
-const NV_FRONTEND_ID: &str = "6";
-const NV_FRONTEND_VERSION: &str = "0";
-const NV_BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
-    (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
 #[async_trait]
 pub trait SearchApi: Send + Sync {
@@ -136,10 +133,7 @@ impl NvapiSearchClient {
 
     pub fn with_base_url(base_url: &str, cookie: Option<String>) -> Result<Self, ApiError> {
         let base_url = Url::parse(base_url)?;
-        let http = reqwest::Client::builder()
-            .user_agent(NV_BROWSER_UA)
-            .gzip(true)
-            .build()?;
+        let http = nvapi::build_plain_http()?;
         Ok(Self {
             http,
             base_url,
@@ -176,18 +170,10 @@ impl SearchApi for NvapiSearchClient {
         let url = self.build_url(query)?;
         tracing::debug!(url = %url, authed = self.cookie.is_some(), "nvapi search request");
 
-        let mut request = self
-            .http
-            .get(url)
-            .header("X-Frontend-Id", NV_FRONTEND_ID)
-            .header("X-Frontend-Version", NV_FRONTEND_VERSION)
-            .header(header::REFERER, "https://www.nicovideo.jp/")
-            .header(header::ACCEPT, "application/json");
-        if let Some(cookie) = &self.cookie {
-            request = request.header(header::COOKIE, cookie);
-        }
-
-        let response = request.send().await?;
+        let request = nvapi::with_frontend_headers(self.http.get(url));
+        let response = nvapi::with_cookie(request, self.cookie.as_ref())
+            .send()
+            .await?;
         let status = response.status();
         let bytes = response.bytes().await?;
 
@@ -266,10 +252,7 @@ fn nvapi_item_to_hit(v: &Value) -> Option<SearchHit> {
     let owner_type = owner
         .and_then(|o| o.get("ownerType"))
         .and_then(Value::as_str);
-    let owner_id = owner.and_then(|o| o.get("id")).and_then(|x| {
-        x.as_i64()
-            .or_else(|| x.as_str().and_then(|s| s.parse::<i64>().ok()))
-    });
+    let owner_id = owner.and_then(|o| o.get("id")).and_then(json_value_as_i64);
     let (user_id, channel_id) = match owner_type {
         Some("channel") => (None, owner_id),
         _ => (owner_id, None),
@@ -336,12 +319,7 @@ fn parse_nvapi_response(bytes: &[u8]) -> Result<SearchResponse, ApiError> {
 }
 
 fn extract_nvapi_error(body: &[u8]) -> Option<String> {
-    let parsed: Value = serde_json::from_slice(body).ok()?;
-    parsed
-        .pointer("/meta/errorCode")
-        .and_then(Value::as_str)
-        .map(String::from)
-        .filter(|s| !s.is_empty())
+    nvapi::error_code(body).filter(|s| !s.is_empty())
 }
 
 fn validate(query: &SearchQuery) -> Result<(), ApiError> {

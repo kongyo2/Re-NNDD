@@ -12,6 +12,7 @@ use crate::downloader::tools;
 use crate::error::{ApiError, AppError, Result};
 use crate::library::db::LibraryHandle;
 use crate::library::settings;
+use crate::util::time::now_unix_secs;
 
 pub const KEY_INSTALLED_VERSION: &str = "ytdlp.installed_version";
 pub const KEY_CHANNEL: &str = "ytdlp.update_channel";
@@ -526,13 +527,6 @@ pub struct YtdlpUpdateCheck {
     pub error: Option<String>,
 }
 
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 async fn resolve_channel(explicit: Option<String>, library: &LibraryHandle) -> UpdateChannel {
     if let Some(s) = explicit {
         return UpdateChannel::parse(&s);
@@ -601,7 +595,7 @@ async fn check_update_inner(
         (None, _) => false,
     };
 
-    let checked_at = now_unix();
+    let checked_at = now_unix_secs();
     if let Some(l) = latest.as_ref() {
         let conn = library.lock().await;
         let _ = settings::set(&conn, KEY_LAST_CHECKED_AT, &checked_at.to_string());
@@ -775,7 +769,7 @@ async fn install_update_run(
         let conn = library.lock().await;
         let _ = settings::set(&conn, KEY_INSTALLED_VERSION, installed_version.as_str());
         let _ = settings::set(&conn, KEY_LATEST_KNOWN, release.version.as_str());
-        let _ = settings::set(&conn, KEY_LAST_CHECKED_AT, &now_unix().to_string());
+        let _ = settings::set(&conn, KEY_LAST_CHECKED_AT, &now_unix_secs().to_string());
         let _ = settings::set(&conn, KEY_CHANNEL, channel.as_str());
     }
     tools::invalidate();
@@ -861,7 +855,7 @@ pub fn spawn_auto_check(
             return;
         }
         if let Some(last) = last_checked {
-            let elapsed = now_unix() - last;
+            let elapsed = now_unix_secs() - last;
             if (0..AUTO_CHECK_INTERVAL_SECS).contains(&elapsed) {
                 tracing::debug!(elapsed, "yt-dlp の自動チェックはまだ間隔内");
                 return;

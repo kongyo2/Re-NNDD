@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::LibraryError;
 use crate::library::videos::CommentRecord;
 
-use super::now_unix_secs;
+use crate::util::time::now_unix_secs;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
