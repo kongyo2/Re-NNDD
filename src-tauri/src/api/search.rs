@@ -96,27 +96,12 @@ impl SearchApi for SnapshotSearchClient {
         let status = response.status();
         let bytes = response.bytes().await?;
 
-        match status {
-            StatusCode::OK => {
-                let body: SearchResponse = serde_json::from_slice(&bytes).map_err(|e| {
-                    ApiError::ResponseShape(format!("failed to parse 200 body: {e}"))
-                })?;
-                Ok(body)
-            }
-            StatusCode::BAD_REQUEST => {
-                let message = extract_error_message(&bytes).unwrap_or_else(|| "bad request".into());
-                Err(ApiError::QueryParseError(message))
-            }
-            StatusCode::TOO_MANY_REQUESTS => Err(ApiError::RateLimited),
-            other => {
-                let message = extract_error_message(&bytes)
-                    .unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
-                Err(ApiError::ServerError {
-                    status: other.as_u16(),
-                    message,
-                })
-            }
+        if status != StatusCode::OK {
+            return Err(search_status_error(status, &bytes, extract_error_message));
         }
+        let body: SearchResponse = serde_json::from_slice(&bytes)
+            .map_err(|e| ApiError::ResponseShape(format!("failed to parse 200 body: {e}")))?;
+        Ok(body)
     }
 }
 
@@ -177,23 +162,39 @@ impl SearchApi for NvapiSearchClient {
         let status = response.status();
         let bytes = response.bytes().await?;
 
-        match status {
-            StatusCode::OK => parse_nvapi_response(&bytes),
-            StatusCode::BAD_REQUEST => {
-                let message = extract_nvapi_error(&bytes).unwrap_or_else(|| "bad request".into());
-                Err(ApiError::QueryParseError(message))
-            }
-            StatusCode::TOO_MANY_REQUESTS => Err(ApiError::RateLimited),
-            other => {
-                let message = extract_nvapi_error(&bytes)
-                    .unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
-                Err(ApiError::ServerError {
-                    status: other.as_u16(),
-                    message,
-                })
-            }
+        if status != StatusCode::OK {
+            return Err(search_status_error(status, &bytes, extract_nvapi_error));
         }
+        parse_nvapi_response(&bytes)
     }
+}
+
+fn search_status_error(
+    status: StatusCode,
+    body: &[u8],
+    extract_message: fn(&[u8]) -> Option<String>,
+) -> ApiError {
+    match status {
+        StatusCode::BAD_REQUEST => {
+            ApiError::QueryParseError(extract_message(body).unwrap_or_else(|| "bad request".into()))
+        }
+        StatusCode::TOO_MANY_REQUESTS => ApiError::RateLimited,
+        other => ApiError::ServerError {
+            status: other.as_u16(),
+            message: extract_message(body)
+                .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned()),
+        },
+    }
+}
+
+fn validate_limit(query: &SearchQuery) -> Result<(), ApiError> {
+    if query.limit == 0 || query.limit > MAX_LIMIT {
+        return Err(ApiError::InvalidQuery(format!(
+            "`limit` must be in 1..={MAX_LIMIT} (was {})",
+            query.limit
+        )));
+    }
+    Ok(())
 }
 
 fn map_sort(sort: Option<&SortSpec>) -> (&'static str, &'static str) {
@@ -221,13 +222,7 @@ fn validate_nvapi(query: &SearchQuery) -> Result<(), ApiError> {
     if query.q.trim().is_empty() {
         return Err(ApiError::InvalidQuery("`q` must not be empty".into()));
     }
-    if query.limit == 0 || query.limit > MAX_LIMIT {
-        return Err(ApiError::InvalidQuery(format!(
-            "`limit` must be in 1..={MAX_LIMIT} (was {})",
-            query.limit
-        )));
-    }
-    Ok(())
+    validate_limit(query)
 }
 
 fn nvapi_item_to_hit(v: &Value) -> Option<SearchHit> {
@@ -335,12 +330,7 @@ fn validate(query: &SearchQuery) -> Result<(), ApiError> {
             query.offset
         )));
     }
-    if query.limit == 0 || query.limit > MAX_LIMIT {
-        return Err(ApiError::InvalidQuery(format!(
-            "`limit` must be in 1..={MAX_LIMIT} (was {})",
-            query.limit
-        )));
-    }
+    validate_limit(query)?;
     if query.context.is_empty() || query.context.chars().count() > MAX_CONTEXT_LEN {
         return Err(ApiError::InvalidQuery(format!(
             "`context` must be 1..={MAX_CONTEXT_LEN} characters"
