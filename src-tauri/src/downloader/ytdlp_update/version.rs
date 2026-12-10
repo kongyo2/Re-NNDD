@@ -149,6 +149,7 @@ pub async fn probe_version(command: &str) -> Option<YtdlpVersion> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::downloader::ytdlp_update::install::set_executable;
 
     #[test]
