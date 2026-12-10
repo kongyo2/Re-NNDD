@@ -45,12 +45,11 @@
   import {
     advanceQueueAfter,
     computeDefaultLoop,
-    queueBackLink,
+    localBackLink,
     shouldForceAutoplay,
     tagSearchHref,
-    type BackLink,
   } from '$lib/player/watchPage';
-  import { getQueue, setQueueIndexByVideoId, subscribeQueue } from '$lib/stores/playbackQueue';
+  import { setQueueIndexByVideoId, subscribeQueue } from '$lib/stores/playbackQueue';
 
   let local = $state<LocalPlaybackPayload | null>(null);
   let localSrc = $state<string | null>(null);
@@ -95,19 +94,7 @@
 
   const panel = createPanelResize();
 
-  const LIBRARY_BACK: BackLink = { href: '/library', label: '← ライブラリに戻る' };
-
-  function backLinkFor(url: URL): BackLink {
-    const from = url.searchParams.get('from');
-    if (from === 'history') return { href: '/history', label: '← 履歴に戻る' };
-    if (from === 'queue') {
-      const q = getQueue();
-      return (q && queueBackLink(q)) ?? LIBRARY_BACK;
-    }
-    return LIBRARY_BACK;
-  }
-
-  let back = $derived(backLinkFor(page.url));
+  let back = $derived(localBackLink(page.url));
 
   async function load(id: string) {
     if (!id) return;

@@ -5,6 +5,9 @@
   import Player from '$lib/player/Player.svelte';
   import CommentList from '$lib/player/CommentList.svelte';
   import QueueBanner from '$lib/QueueBanner.svelte';
+  import OwnerCard from '$lib/video/OwnerCard.svelte';
+  import SeriesCard from '$lib/video/SeriesCard.svelte';
+  import ContentsTreeList from '$lib/video/ContentsTreeList.svelte';
   import PipPlaceholder from '$lib/player/PipPlaceholder.svelte';
   import {
     fetchContentsTree,
@@ -14,16 +17,14 @@
     preparePlayback,
     recordWatchView,
     type ContentsTree,
-    type ContentsTreeVideo,
     type SearchHit,
     type Storyboard,
   } from '$lib/api';
   import { quickDownload } from '$lib/quickDownload';
   import { createFlash } from '$lib/flash.svelte';
   import { formatDate, formatDuration, formatNumber, videoUrl } from '$lib/format';
-  import type { PlaybackPayload, PlayerComment, WatchOwner } from '$lib/player/types';
+  import type { PlaybackPayload, PlayerComment } from '$lib/player/types';
   import { fetchRelatedVideos } from '$lib/relatedVideos';
-  import { loadSearchState } from '$lib/stores/searchState';
   import SearchHitCard from '$lib/SearchHitCard.svelte';
   import MylistAddButton from '$lib/MylistAddButton.svelte';
   import { thumbFallback } from '$lib/thumbnail';
@@ -47,12 +48,11 @@
   import {
     advanceQueueAfter,
     computeDefaultLoop,
-    queueBackLink,
+    onlineBackLink,
     shouldForceAutoplay,
     tagSearchHref,
-    type BackLink,
   } from '$lib/player/watchPage';
-  import { getQueue, setQueueIndexByVideoId, subscribeQueue } from '$lib/stores/playbackQueue';
+  import { setQueueIndexByVideoId, subscribeQueue } from '$lib/stores/playbackQueue';
 
   let payload = $state<PlaybackPayload | null>(null);
   let pending = $state(true);
@@ -80,10 +80,6 @@
   let visibleComments = $derived(filterComments(ngRules, comments));
   let ngFilteredCount = $derived(comments.length - visibleComments.length);
 
-  function seriesVideoHref(id: string, seriesId: number, seriesTitle: string): string {
-    return `/video/${encodeURIComponent(id)}?from=series&seriesId=${seriesId}&seriesTitle=${encodeURIComponent(seriesTitle)}`;
-  }
-
   type PlayerRef = {
     seek: (t: number) => void;
     getVideo: () => HTMLVideoElement | null;
@@ -110,62 +106,7 @@
 
   const panel = createPanelResize();
 
-  const SEARCH_BACK: BackLink = { href: '/search', label: '← 検索に戻る' };
-
-  function userPageQuery(kind: string, name: string, icon: string): string {
-    let qs = `kind=${encodeURIComponent(kind)}`;
-    if (name) qs += `&name=${encodeURIComponent(name)}`;
-    if (icon) qs += `&icon=${encodeURIComponent(icon)}`;
-    return qs;
-  }
-
-  function backLinkFor(url: URL): BackLink {
-    const params = url.searchParams;
-    switch (params.get('from')) {
-      case 'history':
-        return { href: '/history', label: '← 履歴に戻る' };
-      case 'user': {
-        const uid = params.get('uid');
-        if (!uid) return SEARCH_BACK;
-        const name = params.get('name') ?? '';
-        const qs = userPageQuery(params.get('kind') ?? 'user', name, params.get('icon') ?? '');
-        return { href: `/user/${uid}?${qs}`, label: `← ${name || uid} の投稿動画に戻る` };
-      }
-      case 'series': {
-        const sid = params.get('seriesId') ?? '';
-        if (!sid) return SEARCH_BACK;
-        const stitle = params.get('seriesTitle') ?? '';
-        return { href: `/series/${sid}`, label: `← シリーズ「${stitle || sid}」に戻る` };
-      }
-      case 'ranking':
-        return { href: '/ranking', label: '← ランキングに戻る' };
-      case 'queue': {
-        const q = getQueue();
-        if (!q) return SEARCH_BACK;
-        const link = queueBackLink(q);
-        if (link) return link;
-        if (q.context === 'user') {
-          return { href: `/user/${q.contextId}`, label: `← 「${q.label}」の投稿動画に戻る` };
-        }
-        return { href: '/playlists', label: '← プレイリストに戻る' };
-      }
-      default: {
-        const prev = loadSearchState();
-        return prev?.lastQuery
-          ? { href: '/search', label: `← 「${prev.lastQuery}」の検索結果に戻る` }
-          : SEARCH_BACK;
-      }
-    }
-  }
-
-  let back = $derived(backLinkFor(page.url));
-
-  function ownerPageHref(owner: WatchOwner): string {
-    let href = `/user/${owner.id}?kind=${owner.kind}`;
-    if (owner.nickname) href += `&name=${encodeURIComponent(owner.nickname)}`;
-    if (owner.iconUrl) href += `&icon=${encodeURIComponent(owner.iconUrl)}`;
-    return href;
-  }
+  let back = $derived(onlineBackLink(page.url));
 
   let viewRecordedFor: string | null = null;
   function maybeRecordView(p: PlaybackPayload) {
@@ -448,34 +389,6 @@
 
 <svelte:window onmousemove={panel.move} onmouseup={panel.stop} />
 
-{#snippet treeItem(v: ContentsTreeVideo)}
-  <li class="tree-item">
-    <a href="/video/{v.id}" class="tree-link" title={v.title}>
-      {#if v.thumbnailUrl}
-        <img
-          class="tree-thumb"
-          class:masked={v.requireSensitiveMasking}
-          src={v.thumbnailUrl}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          use:thumbFallback={{ videoId: v.id }}
-        />
-      {:else}
-        <div class="tree-thumb placeholder"></div>
-      {/if}
-      <span class="tree-info">
-        <span class="tree-title">{v.title}</span>
-        <span class="muted small">
-          {v.id}{#if v.duration != null}&nbsp;· {formatDuration(
-              v.duration,
-            )}{/if}{#if v.viewCount != null}&nbsp;· 再生 {formatNumber(v.viewCount)}{/if}
-        </span>
-      </span>
-    </a>
-  </li>
-{/snippet}
-
 <section class="page" class:classic={isClassicTheme}>
   <div class="head">
     <a class="back" href={back.href}>{back.label}</a>
@@ -685,101 +598,10 @@
           >
         </div>
         {#if payload.owner}
-          <div class="owner-card">
-            {#if payload.owner.iconUrl}
-              <a
-                href={payload.owner.id ? ownerPageHref(payload.owner) : undefined}
-                class="owner-icon-link"
-              >
-                <img class="owner-icon" src={payload.owner.iconUrl} alt="" loading="lazy" />
-              </a>
-            {:else}
-              <div class="owner-icon placeholder">
-                {payload.owner.kind === 'channel' ? 'CH' : 'U'}
-              </div>
-            {/if}
-            <div class="owner-info">
-              <div class="owner-name-row">
-                {#if payload.owner.id}
-                  <a href={ownerPageHref(payload.owner)} class="owner-link">
-                    <span class="owner-name">{payload.owner.nickname ?? '不明'}</span>
-                  </a>
-                {:else}
-                  <span class="owner-name">{payload.owner.nickname ?? '不明'}</span>
-                {/if}
-                <span class="owner-kind-badge"
-                  >{payload.owner.kind === 'channel' ? 'チャンネル' : 'ユーザー'}</span
-                >
-              </div>
-              {#if payload.owner.id}
-                <a href={ownerPageHref(payload.owner)} class="owner-videos-link">
-                  投稿動画一覧を見る
-                </a>
-              {/if}
-            </div>
-          </div>
+          <OwnerCard owner={payload.owner} />
         {/if}
         {#if payload.series}
-          <a class="series-card" href={`/series/${payload.series.id}`}>
-            <div class="series-thumb-wrap">
-              {#if payload.series.thumbnailUrl}
-                <img
-                  class="series-thumb"
-                  src={payload.series.thumbnailUrl}
-                  alt=""
-                  loading="lazy"
-                  use:thumbFallback
-                />
-              {:else}
-                <div class="series-thumb placeholder">
-                  <svg viewBox="0 0 24 24" width="28" height="28">
-                    <path
-                      d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12zm-8-2l6-4-6-4v8z"
-                      fill="currentColor"
-                    />
-                  </svg>
-                </div>
-              {/if}
-            </div>
-            <div class="series-info">
-              <div class="series-label">シリーズ</div>
-              <div class="series-title">{payload.series.title}</div>
-              {#if payload.series.description}
-                <div class="series-desc">{payload.series.description}</div>
-              {/if}
-              {#if payload.series.itemsCount != null}
-                <div class="series-count">{payload.series.itemsCount} 本の動画</div>
-              {/if}
-            </div>
-            <span class="series-arrow" aria-hidden="true">›</span>
-          </a>
-          {#if payload.series.prevVideo || payload.series.nextVideo}
-            {@const s = payload.series}
-            <nav class="series-nav" aria-label="シリーズの前後の動画">
-              {#if s.prevVideo}
-                <a
-                  class="series-nav-link"
-                  href={seriesVideoHref(s.prevVideo.id, s.id, s.title)}
-                  title={s.prevVideo.title}
-                >
-                  <span class="series-nav-dir">‹ 前の動画</span>
-                  <span class="series-nav-title">{s.prevVideo.title}</span>
-                </a>
-              {:else}
-                <span class="series-nav-link empty" aria-hidden="true"></span>
-              {/if}
-              {#if s.nextVideo}
-                <a
-                  class="series-nav-link next"
-                  href={seriesVideoHref(s.nextVideo.id, s.id, s.title)}
-                  title={s.nextVideo.title}
-                >
-                  <span class="series-nav-dir">次の動画 ›</span>
-                  <span class="series-nav-title">{s.nextVideo.title}</span>
-                </a>
-              {/if}
-            </nav>
-          {/if}
+          <SeriesCard series={payload.series} />
         {/if}
         {#if payload.video.tags && payload.video.tags.length > 0}
           <div class="tags" aria-label="タグ">
@@ -809,32 +631,11 @@
         {#if contentsTreeEnabled}
           <section class="contents-tree" aria-label="コンテンツツリー">
             <h3>コンテンツツリー</h3>
-            {#if contentsTreeLoading}
-              <div class="muted small">コンテンツツリーを取得中…</div>
-            {:else if contentsTreeError}
-              <div class="muted small">取得失敗: {contentsTreeError}</div>
-            {:else if contentsTree && (contentsTree.parents.length > 0 || contentsTree.children.length > 0)}
-              {#if contentsTree.parents.length > 0}
-                <div class="tree-label muted small">親作品 ({contentsTree.parents.length})</div>
-                <ul class="tree-list">
-                  {#each contentsTree.parents as v (v.id)}
-                    {@render treeItem(v)}
-                  {/each}
-                </ul>
-              {/if}
-              {#if contentsTree.children.length > 0}
-                <div class="tree-label muted small">
-                  子作品 (新しい順・最大 15 件: {contentsTree.children.length})
-                </div>
-                <ul class="tree-list">
-                  {#each contentsTree.children as v (v.id)}
-                    {@render treeItem(v)}
-                  {/each}
-                </ul>
-              {/if}
-            {:else}
-              <div class="muted small">登録された親作品・子作品はありません。</div>
-            {/if}
+            <ContentsTreeList
+              tree={contentsTree}
+              loading={contentsTreeLoading}
+              error={contentsTreeError}
+            />
           </section>
         {/if}
         <h3>関連動画</h3>
@@ -1143,210 +944,6 @@
   .external:hover {
     text-decoration: underline;
   }
-  .owner-card {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-top: 10px;
-    padding: 10px 12px;
-    background: var(--theme-surface-2);
-    border: 1px solid var(--theme-border);
-    border-radius: 8px;
-  }
-  .page.classic .owner-card {
-    border-radius: 3px;
-    background: linear-gradient(180deg, #fffdf9 0%, #f7f1e8 100%);
-  }
-  .owner-icon {
-    width: 40px;
-    height: 40px;
-    border-radius: 999px;
-    object-fit: cover;
-    background: var(--theme-surface-3);
-    flex-shrink: 0;
-  }
-  .owner-icon.placeholder {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--theme-text-faint);
-    font-weight: 600;
-    font-size: 14px;
-    border: 1px solid var(--theme-border-strong);
-  }
-  .owner-icon-link {
-    flex-shrink: 0;
-    line-height: 0;
-  }
-  .owner-info {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-  .owner-name-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .owner-name {
-    font-weight: 600;
-    font-size: 14px;
-    color: var(--theme-text);
-  }
-  .owner-link {
-    color: var(--theme-text);
-    text-decoration: none;
-  }
-  .owner-link:hover {
-    text-decoration: underline;
-  }
-  .owner-kind-badge {
-    background: var(--theme-accent-bg);
-    color: var(--theme-accent-soft);
-    padding: 1px 8px;
-    border-radius: 999px;
-    font-size: 10px;
-    flex-shrink: 0;
-  }
-  .page.classic .owner-kind-badge {
-    border-radius: 3px;
-    border: 1px solid var(--theme-accent-border);
-  }
-  .owner-videos-link {
-    color: var(--theme-accent-soft);
-    text-decoration: none;
-    font-size: 12px;
-  }
-  .owner-videos-link:hover {
-    text-decoration: underline;
-  }
-  .series-card {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-top: 10px;
-    padding: 10px 12px;
-    background: var(--theme-surface-2);
-    border: 1px solid var(--theme-accent-border);
-    border-radius: 8px;
-    text-decoration: none;
-    color: inherit;
-    transition:
-      background 0.15s,
-      border-color 0.15s;
-  }
-  .page.classic .series-card {
-    border-radius: 3px;
-    background: linear-gradient(180deg, #fffdfa 0%, #f5ede2 100%);
-  }
-  .series-card:hover {
-    background: var(--theme-accent-bg);
-    border-color: var(--theme-accent-border);
-  }
-  .series-thumb-wrap {
-    flex-shrink: 0;
-    line-height: 0;
-  }
-  .series-thumb {
-    width: 64px;
-    height: 36px;
-    object-fit: cover;
-    border-radius: 4px;
-    background: var(--theme-bg);
-  }
-  .series-thumb.placeholder {
-    width: 64px;
-    height: 36px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--theme-accent-bg);
-    border: 1px dashed var(--theme-accent-border);
-    border-radius: 4px;
-    color: var(--theme-accent-soft);
-  }
-  .series-info {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .series-label {
-    font-size: 10px;
-    color: var(--theme-accent-soft);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    font-weight: 600;
-  }
-  .series-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--theme-text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .series-desc {
-    font-size: 11px;
-    color: var(--theme-text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .series-count {
-    font-size: 11px;
-    color: var(--theme-text-muted);
-  }
-  .series-arrow {
-    flex-shrink: 0;
-    font-size: 20px;
-    color: var(--theme-text-faint);
-    margin-left: 4px;
-  }
-  .series-card:hover .series-arrow {
-    color: var(--theme-accent-soft);
-  }
-  .series-nav {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin-top: 6px;
-  }
-  .series-nav-link {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    padding: 6px 10px;
-    border: 1px solid var(--theme-border-strong);
-    border-radius: 6px;
-    text-decoration: none;
-    color: inherit;
-    background: var(--theme-surface-2);
-  }
-  .series-nav-link.next {
-    text-align: right;
-  }
-  .series-nav-link.empty {
-    visibility: hidden;
-  }
-  .series-nav-link:hover {
-    border-color: var(--theme-accent-border);
-    background: var(--theme-accent-bg);
-  }
-  .series-nav-dir {
-    font-size: 11px;
-    color: var(--theme-accent-soft);
-    font-weight: 600;
-  }
-  .series-nav-title {
-    font-size: 12px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .session-note {
     margin: 0 0 8px;
     padding: 6px 10px;
@@ -1452,55 +1049,6 @@
   }
   .contents-tree {
     margin-bottom: 16px;
-  }
-  .tree-label {
-    margin: 6px 0 4px;
-  }
-  .tree-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .tree-link {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    color: inherit;
-    text-decoration: none;
-    border-radius: 6px;
-    padding: 2px;
-  }
-  .tree-link:hover {
-    background: var(--theme-surface-2);
-  }
-  .tree-thumb {
-    width: 96px;
-    aspect-ratio: 16 / 9;
-    flex-shrink: 0;
-    object-fit: cover;
-    border-radius: 4px;
-    background: var(--theme-surface-2);
-  }
-  .tree-thumb.masked {
-    filter: blur(8px);
-  }
-  .tree-info {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    gap: 2px;
-  }
-  .tree-title {
-    font-size: 13px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
   }
 
   .pip-resume {
