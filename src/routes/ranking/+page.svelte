@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import { invoke } from '@tauri-apps/api/core';
+  import { searchShortRanking } from '$lib/api';
   import { GENRE_KEY_BY_NAME, type RankingItem } from '$lib/nicoran';
   import { fetchRankingPage } from '$lib/rankingFetch';
   import { formatNumber, formatDate, formatDuration, videoUrl } from '$lib/format';
@@ -212,11 +212,7 @@
     try {
       if (rankShort) {
         const apiGenre = SHORT_GENRE_MAP[genre] ?? '';
-        const resp = await invoke<{
-          items: RankingItem[];
-          totalCount: number;
-          hasNext: boolean;
-        }>('search_short_ranking', {
+        const resp = await searchShortRanking({
           sortKey: shortSort,
           genre: apiGenre === '' ? null : apiGenre,
           page,
