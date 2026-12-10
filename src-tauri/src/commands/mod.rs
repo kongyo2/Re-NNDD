@@ -43,7 +43,7 @@ fn validate_owner_id(owner_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
+pub(crate) fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
     app.path()
         .app_data_dir()
         .map_err(|e| AppError::Other(format!("app_data_dir: {e}")))
