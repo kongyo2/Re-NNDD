@@ -14,6 +14,7 @@
   } from './miniPlayerStore.svelte';
   import { getBool, getNum } from '$lib/stores/settings.svelte';
   import { readSavedMuted, readSavedVolume } from './volumePersistence';
+  import { readResumePosition, writeResumePosition } from './resumePosition';
   import { PositionSync, positionSyncInfoOf } from './positionSync';
   import {
     dtoToPlayerComment,
@@ -70,11 +71,7 @@
     positionSync.saveAt(t);
     const id = miniPlayer.source?.videoId;
     if (id && Number.isFinite(t) && t > 0) {
-      try {
-        localStorage.setItem(`resume:${id}`, String(Math.floor(t)));
-      } catch {
-        /* ignore */
-      }
+      writeResumePosition(id, t);
     }
   }
 
@@ -100,11 +97,7 @@
 
   function getResumeFor(id: string): number {
     if (!getBool('playback.resume_enabled')) return 0;
-    try {
-      return Number(localStorage.getItem(`resume:${id}`)) || 0;
-    } catch {
-      return 0;
-    }
+    return readResumePosition(id);
   }
 
   function staleSnapshot(currentId: string, expectedNxtId: string, idx: number): boolean {
@@ -243,11 +236,7 @@
     positionSync.timeUpdate(t);
     const id = miniPlayer.source?.videoId;
     if (id && t > 0) {
-      try {
-        localStorage.setItem(`resume:${id}`, String(Math.floor(t)));
-      } catch {
-        /* ignore */
-      }
+      writeResumePosition(id, t);
     }
   }
 

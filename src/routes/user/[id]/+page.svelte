@@ -12,7 +12,7 @@
     type UserSeriesSummary,
   } from '$lib/api';
   import { formatDate, formatDuration, formatNumber, videoUrl } from '$lib/format';
-  import { setQueue, itemHref, type PlaybackQueueItem } from '$lib/stores/playbackQueue';
+  import { onlineQueueItems, startQueue } from '$lib/playQueue';
   import { thumbFallback } from '$lib/thumbnail';
   import VideoActionMenu from '$lib/VideoActionMenu.svelte';
 
@@ -220,41 +220,22 @@
     }
   }
 
-  function toQueueItems(list: UserVideoItem[]): PlaybackQueueItem[] {
-    return list
-      .filter((it) => !!it.contentId)
-      .map((it) => ({
-        videoId: it.contentId,
-        title: it.title,
-        thumbnailUrl: it.thumbnailUrl,
-        lengthSeconds: it.lengthSeconds,
-        source: 'online' as const,
-      }));
+  function playQueue(...args: Parameters<typeof startQueue>) {
+    const href = startQueue(...args);
+    if (href) void goto(href);
   }
 
   function startPlayAllVideos(startIndex = 0) {
-    const queueItems = toQueueItems(items);
-    if (queueItems.length === 0) return;
-    const idx = Math.max(0, Math.min(queueItems.length - 1, startIndex));
     const label = nickname || (kind === 'channel' ? `ch${userId}` : `user/${userId}`);
-    setQueue('user', userId, `${label} の投稿動画`, queueItems, idx);
-    void goto(itemHref(queueItems[idx]));
+    playQueue('user', userId, `${label} の投稿動画`, onlineQueueItems(items), startIndex);
   }
 
   function startPlayAllMylist(ml: UserMylistSummary, startIndex = 0) {
-    const queueItems = toQueueItems(mylistVideos);
-    if (queueItems.length === 0) return;
-    const idx = Math.max(0, Math.min(queueItems.length - 1, startIndex));
-    setQueue('mylist', ml.id, ml.name, queueItems, idx);
-    void goto(itemHref(queueItems[idx]));
+    playQueue('mylist', ml.id, ml.name, onlineQueueItems(mylistVideos), startIndex);
   }
 
   function startPlayAllSeries(sr: UserSeriesSummary, startIndex = 0) {
-    const queueItems = toQueueItems(seriesVideos);
-    if (queueItems.length === 0) return;
-    const idx = Math.max(0, Math.min(queueItems.length - 1, startIndex));
-    setQueue('series', sr.id, sr.title, queueItems, idx);
-    void goto(itemHref(queueItems[idx]));
+    playQueue('series', sr.id, sr.title, onlineQueueItems(seriesVideos), startIndex);
   }
 </script>
 

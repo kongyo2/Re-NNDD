@@ -8,6 +8,7 @@
     type HistorySource,
   } from '$lib/stores/history';
   import { formatDuration } from '$lib/format';
+  import { readResumePosition } from '$lib/player/resumePosition';
   import { thumbFallback } from '$lib/thumbnail';
   import VideoActionMenu from '$lib/VideoActionMenu.svelte';
 
@@ -64,11 +65,7 @@
   }
 
   function getResumeSeconds(videoId: string): number {
-    try {
-      return Number(localStorage.getItem(`resume:${videoId}`)) || 0;
-    } catch {
-      return 0;
-    }
+    return readResumePosition(videoId);
   }
 
   function resumePercent(videoId: string, duration?: number): number | null {

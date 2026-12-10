@@ -17,7 +17,8 @@
     type UploaderInfo,
   } from '$lib/api';
   import { formatDuration, formatNumber } from '$lib/format';
-  import { setQueue, itemHref, type PlaybackQueueItem } from '$lib/stores/playbackQueue';
+  import { startQueue } from '$lib/playQueue';
+  import type { PlaybackQueueItem } from '$lib/stores/playbackQueue';
   import { createSmartPlaylist } from '$lib/stores/smartPlaylists';
   import {
     activeFilterCount,
@@ -376,8 +377,8 @@
     if (queueItems.length === 0) return;
     const summary = summarizeLibraryFilter(filter);
     const label = summary === '条件なし' ? 'ライブラリ' : `ライブラリ (${summary})`;
-    setQueue('library', 'library', label, queueItems, 0);
-    void goto(itemHref(queueItems[0]));
+    const href = startQueue('library', 'library', label, queueItems, 0);
+    if (href) void goto(href);
   }
 
   function saveAsSmartPlaylist() {

@@ -32,14 +32,17 @@
   import { sanitizeDescriptionHtml } from '$lib/sanitize';
   import { thumbFallback } from '$lib/thumbnail';
   import { miniPlayer } from '$lib/player/miniPlayerStore.svelte';
+  import { createPanelResize } from '$lib/player/panelResize.svelte';
+  import { readResumePosition, writeResumePosition } from '$lib/player/resumePosition';
   import {
-    advanceQueue,
-    getQueue,
-    hasNextInQueue,
-    itemHref,
-    setQueueIndexByVideoId,
-    subscribeQueue,
-  } from '$lib/stores/playbackQueue';
+    advanceQueueAfter,
+    computeDefaultLoop,
+    queueBackLink,
+    shouldForceAutoplay,
+    tagSearchHref,
+    type BackLink,
+  } from '$lib/player/watchPage';
+  import { getQueue, setQueueIndexByVideoId, subscribeQueue } from '$lib/stores/playbackQueue';
 
   let local = $state<LocalPlaybackPayload | null>(null);
   let localSrc = $state<string | null>(null);
@@ -75,68 +78,28 @@
   let loop = $state(false);
   let loopUserSet = $state(false);
 
-  function computeDefaultLoop(id: string): boolean {
-    if (!getBool('playback.always_loop')) return false;
-    const fromQueue = page.url.searchParams.get('from') === 'queue';
-    return !(fromQueue && hasNextInQueue(id));
-  }
-
-  function shouldForceAutoplay(id: string): boolean {
-    if (page.url.searchParams.get('from') !== 'queue') return false;
-    const q = getQueue();
-    if (!q) return false;
-    return q.items[q.index]?.videoId === id;
-  }
-
   const unsubQueueLoop = subscribeQueue(() => {
     if (loopUserSet) return;
     const id = local?.videoId ?? videoId;
     if (!id) return;
-    loop = computeDefaultLoop(id);
+    loop = computeDefaultLoop(page.url, id);
   });
 
-  let panelWidth = $state(320);
-  let dragging = $state(false);
-  let dragStartX = 0;
-  let dragStartWidth = 0;
+  const panel = createPanelResize();
 
-  let backHref = $state('/library');
-  let backLabel = $state('← ライブラリに戻る');
+  const LIBRARY_BACK: BackLink = { href: '/library', label: '← ライブラリに戻る' };
 
-  $effect(() => {
-    const from = page.url.searchParams.get('from');
-    if (from === 'history') {
-      backHref = '/history';
-      backLabel = '← 履歴に戻る';
-    } else if (from === 'queue') {
+  function backLinkFor(url: URL): BackLink {
+    const from = url.searchParams.get('from');
+    if (from === 'history') return { href: '/history', label: '← 履歴に戻る' };
+    if (from === 'queue') {
       const q = getQueue();
-      if (q) {
-        if (q.context === 'mylist') {
-          backHref = `/playlists?mylistId=${encodeURIComponent(q.contextId)}`;
-          backLabel = `← マイリスト「${q.label}」に戻る`;
-        } else if (q.context === 'smart') {
-          backHref = `/playlists/smart/${q.contextId}`;
-          backLabel = `← スマートプレイリスト「${q.label}」に戻る`;
-        } else if (q.context === 'series') {
-          backHref = `/series/${q.contextId}`;
-          backLabel = `← シリーズ「${q.label}」に戻る`;
-        } else {
-          backHref = '/library';
-          backLabel = '← ライブラリに戻る';
-        }
-      } else {
-        backHref = '/library';
-        backLabel = '← ライブラリに戻る';
-      }
-    } else {
-      backHref = '/library';
-      backLabel = '← ライブラリに戻る';
+      return (q && queueBackLink(q)) ?? LIBRARY_BACK;
     }
-  });
-
-  function tagSearchHref(tag: string): string {
-    return `/search?q=${encodeURIComponent(tag)}&targets=tagsExact`;
+    return LIBRARY_BACK;
   }
+
+  let back = $derived(backLinkFor(page.url));
 
   async function load(id: string) {
     if (!id) return;
@@ -152,7 +115,7 @@
 
     try {
       const [, result] = await Promise.all([loadSettings(), prepareLocalPlayback(id)]);
-      loop = computeDefaultLoop(id);
+      loop = computeDefaultLoop(page.url, id);
       loopUserSet = false;
       if (loadingFor !== id) return;
       if (!result) {
@@ -222,15 +185,8 @@
   }
 
   function handleEnded() {
-    if (!getBool('playback.autoplay_queue')) return;
-    const q = getQueue();
-    if (!q) return;
-    const idx = q.items.findIndex((it) => it.videoId === (local?.videoId ?? videoId));
-    if (idx < 0) return;
-    const nxt = q.items[idx + 1];
-    if (!nxt) return;
-    advanceQueue();
-    void goto(itemHref(nxt));
+    const next = advanceQueueAfter(local?.videoId ?? videoId);
+    if (next) void goto(next);
   }
 
   function getResumePosition(id: string): number {
@@ -242,24 +198,13 @@
     const pipPos = miniPlayer.consumeReturnPosition(id);
     if (pipPos > 0) return pipPos;
     if (!getBool('playback.resume_enabled')) return 0;
-    try {
-      return Number(localStorage.getItem(`resume:${id}`)) || 0;
-    } catch {
-      return 0;
-    }
-  }
-  function saveResumePosition(id: string, t: number) {
-    try {
-      localStorage.setItem(`resume:${id}`, String(Math.floor(t)));
-    } catch {
-      /* */
-    }
+    return readResumePosition(id);
   }
 
   function handleTimeUpdate(time: number) {
     currentTime = time;
     if (local && time > 0) {
-      saveResumePosition(local.videoId, time);
+      writeResumePosition(local.videoId, time);
     }
     if (
       local &&
@@ -269,21 +214,6 @@
     ) {
       miniPlayer.setHandoffTime(time);
     }
-  }
-
-  function startDrag(e: MouseEvent) {
-    e.preventDefault();
-    dragging = true;
-    dragStartX = e.clientX;
-    dragStartWidth = panelWidth;
-  }
-  function onMove(e: MouseEvent) {
-    if (!dragging) return;
-    const delta = dragStartX - e.clientX;
-    panelWidth = Math.max(200, Math.min(600, dragStartWidth + delta));
-  }
-  function stopDrag() {
-    dragging = false;
   }
 
   let remuxing = $state(false);
@@ -321,11 +251,7 @@
     const snapAudio = localAudioSrc ?? undefined;
     const snapHref = page.url.pathname + (page.url.search ?? '');
     if (snapVideoId) {
-      try {
-        localStorage.setItem(`resume:${snapVideoId}`, String(Math.floor(t)));
-      } catch {
-        /* ignore */
-      }
+      writeResumePosition(snapVideoId, t);
     }
     miniPlayer.open({
       source: {
@@ -594,11 +520,11 @@
   });
 </script>
 
-<svelte:window onmousemove={onMove} onmouseup={stopDrag} />
+<svelte:window onmousemove={panel.move} onmouseup={panel.stop} />
 
 <section class="page" class:classic={isClassicTheme}>
   <div class="head">
-    <a class="back" href={backHref}>{backLabel}</a>
+    <a class="back" href={back.href}>{back.label}</a>
     <h2>{local?.title ?? videoId}</h2>
     {#if local}
       <span class="local-badge">ローカル再生</span>
@@ -665,7 +591,7 @@
           <a class="toolbar-link" href={`/video/${lp.videoId}`}>ニコニコで再生</a>
         </div>
       </div>
-      <div class="player-row" class:dragging>
+      <div class="player-row" class:dragging={panel.dragging}>
         <div class="player-col">
           {#if pipActiveForThis}
             <div class="pip-placeholder">
@@ -740,7 +666,7 @@
                 }}
                 onTogglePip={togglePip}
                 pipActive={false}
-                forceAutoplay={shouldForceAutoplay(lp.videoId)}
+                forceAutoplay={shouldForceAutoplay(page.url, lp.videoId)}
                 short={lp.isShort}
               />
             {/key}
@@ -754,9 +680,9 @@
           class="divider"
           role="separator"
           aria-label="コメントパネル幅調整"
-          onmousedown={startDrag}
+          onmousedown={panel.start}
         ></div>
-        <div class="comment-panel" style:width="{panelWidth}px" style:min-width="{panelWidth}px">
+        <div class="comment-panel" style:width="{panel.width}px" style:min-width="{panel.width}px">
           {#if isClassicTheme}
             <div class="side-header">
               <span>{formatNumber(visibleComments.length)} 件</span>

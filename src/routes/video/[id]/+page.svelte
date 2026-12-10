@@ -19,7 +19,7 @@
   } from '$lib/api';
   import { quickDownload } from '$lib/quickDownload';
   import { formatDate, formatDuration, formatNumber, videoUrl } from '$lib/format';
-  import type { PlaybackPayload, PlayerComment } from '$lib/player/types';
+  import type { PlaybackPayload, PlayerComment, WatchOwner } from '$lib/player/types';
   import { fetchRelatedVideos } from '$lib/relatedVideos';
   import { loadSearchState } from '$lib/stores/searchState';
   import SearchHitCard from '$lib/SearchHitCard.svelte';
@@ -32,14 +32,17 @@
   import { miniPlayer } from '$lib/player/miniPlayerStore.svelte';
   import { PositionSync, positionSyncInfoOf } from '$lib/player/positionSync';
   import { storyboardRefreshDelay } from '$lib/player/storyboard';
+  import { createPanelResize } from '$lib/player/panelResize.svelte';
+  import { readResumePosition, writeResumePosition } from '$lib/player/resumePosition';
   import {
-    advanceQueue,
-    getQueue,
-    hasNextInQueue,
-    itemHref,
-    setQueueIndexByVideoId,
-    subscribeQueue,
-  } from '$lib/stores/playbackQueue';
+    advanceQueueAfter,
+    computeDefaultLoop,
+    queueBackLink,
+    shouldForceAutoplay,
+    tagSearchHref,
+    type BackLink,
+  } from '$lib/player/watchPage';
+  import { getQueue, setQueueIndexByVideoId, subscribeQueue } from '$lib/stores/playbackQueue';
 
   let payload = $state<PlaybackPayload | null>(null);
   let pending = $state(true);
@@ -67,16 +70,9 @@
   let visibleComments = $derived(filterComments(ngRules, comments));
   let ngFilteredCount = $derived(comments.length - visibleComments.length);
 
-  function tagSearchHref(tag: string): string {
-    return `/search?q=${encodeURIComponent(tag)}&targets=tagsExact`;
-  }
-
   function seriesVideoHref(id: string, seriesId: number, seriesTitle: string): string {
     return `/video/${encodeURIComponent(id)}?from=series&seriesId=${seriesId}&seriesTitle=${encodeURIComponent(seriesTitle)}`;
   }
-
-  let backHref = $state('/search');
-  let backLabel = $state('← 検索に戻る');
 
   type PlayerRef = {
     seek: (t: number) => void;
@@ -94,102 +90,72 @@
   let loop = $state(false);
   let loopUserSet = $state(false);
 
-  function computeDefaultLoop(id: string): boolean {
-    if (!getBool('playback.always_loop')) return false;
-    const fromQueue = page.url.searchParams.get('from') === 'queue';
-    return !(fromQueue && hasNextInQueue(id));
-  }
-
-  function shouldForceAutoplay(id: string): boolean {
-    if (page.url.searchParams.get('from') !== 'queue') return false;
-    const q = getQueue();
-    if (!q) return false;
-    return q.items[q.index]?.videoId === id;
-  }
-
   const unsubQueueLoop = subscribeQueue(() => {
     if (loopUserSet) return;
     const id = payload?.video.id ?? videoId;
     if (!id) return;
-    loop = computeDefaultLoop(id);
+    loop = computeDefaultLoop(page.url, id);
   });
   onDestroy(() => unsubQueueLoop());
 
-  let panelWidth = $state(320);
-  let dragging = $state(false);
-  let dragStartX = 0;
-  let dragStartWidth = 0;
+  const panel = createPanelResize();
 
-  $effect(() => {
-    const from = page.url.searchParams.get('from');
-    if (from === 'history') {
-      backHref = '/history';
-      backLabel = '← 履歴に戻る';
-    } else if (from === 'user') {
-      const uid = page.url.searchParams.get('uid');
-      const kind = page.url.searchParams.get('kind') ?? 'user';
-      const name = page.url.searchParams.get('name') ?? '';
-      const icon = page.url.searchParams.get('icon') ?? '';
-      if (uid) {
-        let qs = `kind=${encodeURIComponent(kind)}`;
-        if (name) qs += `&name=${encodeURIComponent(name)}`;
-        if (icon) qs += `&icon=${encodeURIComponent(icon)}`;
-        backHref = `/user/${uid}?${qs}`;
-        backLabel = `← ${name || uid} の投稿動画に戻る`;
-      } else {
-        backHref = '/search';
-        backLabel = '← 検索に戻る';
+  const SEARCH_BACK: BackLink = { href: '/search', label: '← 検索に戻る' };
+
+  function userPageQuery(kind: string, name: string, icon: string): string {
+    let qs = `kind=${encodeURIComponent(kind)}`;
+    if (name) qs += `&name=${encodeURIComponent(name)}`;
+    if (icon) qs += `&icon=${encodeURIComponent(icon)}`;
+    return qs;
+  }
+
+  function backLinkFor(url: URL): BackLink {
+    const params = url.searchParams;
+    switch (params.get('from')) {
+      case 'history':
+        return { href: '/history', label: '← 履歴に戻る' };
+      case 'user': {
+        const uid = params.get('uid');
+        if (!uid) return SEARCH_BACK;
+        const name = params.get('name') ?? '';
+        const qs = userPageQuery(params.get('kind') ?? 'user', name, params.get('icon') ?? '');
+        return { href: `/user/${uid}?${qs}`, label: `← ${name || uid} の投稿動画に戻る` };
       }
-    } else if (from === 'series') {
-      const sid = page.url.searchParams.get('seriesId') ?? '';
-      const stitle = page.url.searchParams.get('seriesTitle') ?? '';
-      if (sid) {
-        backHref = `/series/${sid}`;
-        backLabel = `← シリーズ「${stitle || sid}」に戻る`;
-      } else {
-        backHref = '/search';
-        backLabel = '← 検索に戻る';
+      case 'series': {
+        const sid = params.get('seriesId') ?? '';
+        if (!sid) return SEARCH_BACK;
+        const stitle = params.get('seriesTitle') ?? '';
+        return { href: `/series/${sid}`, label: `← シリーズ「${stitle || sid}」に戻る` };
       }
-    } else if (from === 'ranking') {
-      backHref = '/ranking';
-      backLabel = '← ランキングに戻る';
-    } else if (from === 'queue') {
-      const q = getQueue();
-      if (q) {
-        if (q.context === 'series') {
-          backHref = `/series/${q.contextId}`;
-          backLabel = `← シリーズ「${q.label}」に戻る`;
-        } else if (q.context === 'mylist') {
-          backHref = `/playlists?mylistId=${encodeURIComponent(q.contextId)}`;
-          backLabel = `← マイリスト「${q.label}」に戻る`;
-        } else if (q.context === 'smart') {
-          backHref = `/playlists/smart/${q.contextId}`;
-          backLabel = `← スマートプレイリスト「${q.label}」に戻る`;
-        } else if (q.context === 'library') {
-          backHref = '/library';
-          backLabel = '← ライブラリに戻る';
-        } else if (q.context === 'user') {
-          backHref = `/user/${q.contextId}`;
-          backLabel = `← 「${q.label}」の投稿動画に戻る`;
-        } else {
-          backHref = '/playlists';
-          backLabel = '← プレイリストに戻る';
+      case 'ranking':
+        return { href: '/ranking', label: '← ランキングに戻る' };
+      case 'queue': {
+        const q = getQueue();
+        if (!q) return SEARCH_BACK;
+        const link = queueBackLink(q);
+        if (link) return link;
+        if (q.context === 'user') {
+          return { href: `/user/${q.contextId}`, label: `← 「${q.label}」の投稿動画に戻る` };
         }
-      } else {
-        backHref = '/search';
-        backLabel = '← 検索に戻る';
+        return { href: '/playlists', label: '← プレイリストに戻る' };
       }
-    } else {
-      const prev = loadSearchState();
-      if (prev?.lastQuery) {
-        backHref = '/search';
-        backLabel = `← 「${prev.lastQuery}」の検索結果に戻る`;
-      } else {
-        backHref = '/search';
-        backLabel = '← 検索に戻る';
+      default: {
+        const prev = loadSearchState();
+        return prev?.lastQuery
+          ? { href: '/search', label: `← 「${prev.lastQuery}」の検索結果に戻る` }
+          : SEARCH_BACK;
       }
     }
-  });
+  }
+
+  let back = $derived(backLinkFor(page.url));
+
+  function ownerPageHref(owner: WatchOwner): string {
+    let href = `/user/${owner.id}?kind=${owner.kind}`;
+    if (owner.nickname) href += `&name=${encodeURIComponent(owner.nickname)}`;
+    if (owner.iconUrl) href += `&icon=${encodeURIComponent(owner.iconUrl)}`;
+    return href;
+  }
 
   let viewRecordedFor: string | null = null;
   function maybeRecordView(p: PlaybackPayload) {
@@ -262,7 +228,7 @@
     try {
       const [, result] = await Promise.all([loadSettings(), preparePlayback(id)]);
       if (loadingFor !== id) return;
-      loop = computeDefaultLoop(id);
+      loop = computeDefaultLoop(page.url, id);
       loopUserSet = false;
       payload = result;
       pending = false;
@@ -366,49 +332,27 @@
 
   function handleEnded() {
     positionSync.finished();
-    if (!getBool('playback.autoplay_queue')) return;
-    const q = getQueue();
-    if (!q) return;
-    const idx = q.items.findIndex((it) => it.videoId === (payload?.videoId ?? videoId));
-    if (idx < 0) return;
-    const nxt = q.items[idx + 1];
-    if (!nxt) return;
-    advanceQueue();
-    void goto(itemHref(nxt));
-  }
-
-  function readLocalResume(id: string): number {
-    try {
-      return Number(localStorage.getItem(`resume:${id}`)) || 0;
-    } catch {
-      return 0;
-    }
+    const next = advanceQueueAfter(payload?.videoId ?? videoId);
+    if (next) void goto(next);
   }
 
   function getResumePosition(id: string, p?: PlaybackPayload): number {
     const pipPos = miniPlayer.consumeReturnPosition(id);
     if (pipPos > 0) return pipPos;
     if (!getBool('playback.resume_enabled')) return 0;
-    const local = readLocalResume(id);
+    const local = readResumePosition(id);
     if (local > 0) return local;
     if (p?.initialPlaybackSec && getBool('playback.sync_niconico_position')) {
       return p.initialPlaybackSec;
     }
     return 0;
   }
-  function saveResumePosition(id: string, t: number) {
-    try {
-      localStorage.setItem(`resume:${id}`, String(Math.floor(t)));
-    } catch {
-      /* */
-    }
-  }
 
   function handleTimeUpdate(time: number) {
     currentTime = time;
     positionSync.timeUpdate(time);
     if (payload && time > 0) {
-      saveResumePosition(payload.video.id, time);
+      writeResumePosition(payload.video.id, time);
     }
     if (
       payload &&
@@ -418,23 +362,6 @@
     ) {
       miniPlayer.setHandoffTime(time);
     }
-  }
-
-  function startDrag(e: MouseEvent) {
-    e.preventDefault();
-    dragging = true;
-    dragStartX = e.clientX;
-    dragStartWidth = panelWidth;
-  }
-
-  function onMove(e: MouseEvent) {
-    if (!dragging) return;
-    const delta = dragStartX - e.clientX;
-    panelWidth = Math.max(200, Math.min(600, dragStartWidth + delta));
-  }
-
-  function stopDrag() {
-    dragging = false;
   }
 
   let dlPending = $state(false);
@@ -466,11 +393,7 @@
     const snapTitle = payload.video.title;
     const snapHref = page.url.pathname + (page.url.search ?? '');
     if (snapVideoId) {
-      try {
-        localStorage.setItem(`resume:${snapVideoId}`, String(Math.floor(t)));
-      } catch {
-        /* ignore */
-      }
+      writeResumePosition(snapVideoId, t);
     }
     positionSync.saveAt(t);
     positionSync.handOff();
@@ -553,7 +476,7 @@
   }
 </script>
 
-<svelte:window onmousemove={onMove} onmouseup={stopDrag} />
+<svelte:window onmousemove={panel.move} onmouseup={panel.stop} />
 
 {#snippet treeItem(v: ContentsTreeVideo)}
   <li class="tree-item">
@@ -585,7 +508,7 @@
 
 <section class="page" class:classic={isClassicTheme}>
   <div class="head">
-    <a class="back" href={backHref}>{backLabel}</a>
+    <a class="back" href={back.href}>{back.label}</a>
     <h2>{payload?.video.title ?? videoId}</h2>
     {#if payload}
       <div class="head-actions">
@@ -674,7 +597,7 @@
           </button>
         </div>
       </div>
-      <div class="player-row" class:dragging>
+      <div class="player-row" class:dragging={panel.dragging}>
         <div class="player-col">
           {#if pipActiveForThis}
             <div class="pip-placeholder">
@@ -759,7 +682,7 @@
               }}
               onTogglePip={togglePip}
               pipActive={false}
-              forceAutoplay={shouldForceAutoplay(p.video.id)}
+              forceAutoplay={shouldForceAutoplay(page.url, p.video.id)}
             />
           {/if}
           {#if ngFilteredCount > 0}
@@ -771,9 +694,9 @@
           class="divider"
           role="separator"
           aria-label="コメントパネル幅調整"
-          onmousedown={startDrag}
+          onmousedown={panel.start}
         ></div>
-        <div class="comment-panel" style:width="{panelWidth}px" style:min-width="{panelWidth}px">
+        <div class="comment-panel" style:width="{panel.width}px" style:min-width="{panel.width}px">
           {#if isClassicTheme}
             <div class="side-header">
               <span
@@ -821,9 +744,7 @@
           <div class="owner-card">
             {#if payload.owner.iconUrl}
               <a
-                href={payload.owner.id
-                  ? `/user/${payload.owner.id}?kind=${payload.owner.kind}${payload.owner.nickname ? `&name=${encodeURIComponent(payload.owner.nickname)}` : ''}${payload.owner.iconUrl ? `&icon=${encodeURIComponent(payload.owner.iconUrl)}` : ''}`
-                  : undefined}
+                href={payload.owner.id ? ownerPageHref(payload.owner) : undefined}
                 class="owner-icon-link"
               >
                 <img class="owner-icon" src={payload.owner.iconUrl} alt="" loading="lazy" />
@@ -836,10 +757,7 @@
             <div class="owner-info">
               <div class="owner-name-row">
                 {#if payload.owner.id}
-                  <a
-                    href={`/user/${payload.owner.id}?kind=${payload.owner.kind}${payload.owner.nickname ? `&name=${encodeURIComponent(payload.owner.nickname)}` : ''}${payload.owner.iconUrl ? `&icon=${encodeURIComponent(payload.owner.iconUrl)}` : ''}`}
-                    class="owner-link"
-                  >
+                  <a href={ownerPageHref(payload.owner)} class="owner-link">
                     <span class="owner-name">{payload.owner.nickname ?? '不明'}</span>
                   </a>
                 {:else}
@@ -850,10 +768,7 @@
                 >
               </div>
               {#if payload.owner.id}
-                <a
-                  href={`/user/${payload.owner.id}?kind=${payload.owner.kind}${payload.owner.nickname ? `&name=${encodeURIComponent(payload.owner.nickname)}` : ''}${payload.owner.iconUrl ? `&icon=${encodeURIComponent(payload.owner.iconUrl)}` : ''}`}
-                  class="owner-videos-link"
-                >
+                <a href={ownerPageHref(payload.owner)} class="owner-videos-link">
                   投稿動画一覧を見る
                 </a>
               {/if}

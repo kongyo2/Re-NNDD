@@ -23,7 +23,8 @@
     type SmartPlaylist,
     type SmartPlaylistFilter,
   } from '$lib/stores/smartPlaylists';
-  import { setQueue, itemHref, type PlaybackQueueItem } from '$lib/stores/playbackQueue';
+  import { startQueue } from '$lib/playQueue';
+  import type { PlaybackQueueItem } from '$lib/stores/playbackQueue';
   import { formatDate, formatDuration, formatNumber } from '$lib/format';
   import { thumbFallback } from '$lib/thumbnail';
 
@@ -121,9 +122,8 @@
       lengthSeconds: v.lengthSeconds,
       source: 'online',
     }));
-    const idx = Math.max(0, Math.min(items.length - 1, startIndex));
-    setQueue('mylist', m.id, m.name, items, idx);
-    void goto(itemHref(items[idx]));
+    const href = startQueue('mylist', m.id, m.name, items, startIndex);
+    if (href) void goto(href);
   }
 
   let smartPlaylists = $state<SmartPlaylist[]>([]);
