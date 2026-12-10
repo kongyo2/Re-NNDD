@@ -5,6 +5,7 @@
   import Player from '$lib/player/Player.svelte';
   import CommentList from '$lib/player/CommentList.svelte';
   import QueueBanner from '$lib/QueueBanner.svelte';
+  import PipPlaceholder from '$lib/player/PipPlaceholder.svelte';
   import {
     fetchContentsTree,
     fetchStoryboard,
@@ -34,6 +35,14 @@
   import { PositionSync, positionSyncInfoOf } from '$lib/player/positionSync';
   import { storyboardRefreshDelay } from '$lib/player/storyboard';
   import { createPanelResize } from '$lib/player/panelResize.svelte';
+  import {
+    isPipBusy,
+    isPipPlayingHere,
+    isPipPlayingOther,
+    openPipOnLeave,
+    pollWhileHandingOff,
+    togglePipFor,
+  } from '$lib/player/pipHandoff.svelte';
   import { readResumePosition, writeResumePosition } from '$lib/player/resumePosition';
   import {
     advanceQueueAfter,
@@ -369,14 +378,7 @@
   const dlMsg = createFlash<{ kind: 'ok' | 'error'; text: string }>(4000);
   function openPipForCurrentVideo(): boolean {
     if (!payload) return false;
-    if (miniPlayer.active && miniPlayer.source?.videoId === payload.videoId) return false;
-    if (
-      miniPlayer.active &&
-      !!miniPlayer.source?.videoId &&
-      miniPlayer.source.videoId !== payload.videoId
-    ) {
-      return false;
-    }
+    if (isPipBusy(payload.videoId)) return false;
     const vid = playerRef?.getVideo();
     const t = playerRef?.getCurrentTime() ?? currentTime ?? 0;
     const wasPlaying = vid != null && playerRef?.isPaused() === false && !vid.ended;
@@ -409,24 +411,11 @@
   }
 
   function togglePip() {
-    if (miniPlayer.active && miniPlayer.source?.videoId === (payload?.videoId ?? '')) {
-      miniPlayer.close();
-      return;
-    }
-    openPipForCurrentVideo();
+    togglePipFor(payload?.videoId ?? '', openPipForCurrentVideo);
   }
 
-  let pipActiveForThis = $derived(
-    miniPlayer.active &&
-      miniPlayer.audioOwned &&
-      miniPlayer.source?.videoId === (payload?.videoId ?? ''),
-  );
-
-  let pipActiveForOther = $derived(
-    miniPlayer.active &&
-      !!miniPlayer.source?.videoId &&
-      miniPlayer.source.videoId !== (payload?.videoId ?? ''),
-  );
+  let pipActiveForThis = $derived(isPipPlayingHere(payload?.videoId ?? ''));
+  let pipActiveForOther = $derived(isPipPlayingOther(payload?.videoId ?? ''));
   let pipExpandHref = $derived(miniPlayer.expandHref || '/');
   let pipOtherTitle = $derived(miniPlayer.title || 'ミニプレイヤー');
 
@@ -436,26 +425,15 @@
     }
   });
 
-  $effect(() => {
-    if (!payload) return;
-    if (!miniPlayer.active) return;
-    if (miniPlayer.audioOwned) return;
-    if (miniPlayer.source?.videoId !== payload.videoId) return;
-    const id = setInterval(() => {
+  pollWhileHandingOff(
+    () => payload?.videoId,
+    () => {
       const v = playerRef?.getVideo();
       if (v) miniPlayer.setSourcePaused((playerRef?.isPaused() ?? v.paused) || v.ended);
-    }, 200);
-    return () => clearInterval(id);
-  });
+    },
+  );
 
-  beforeNavigate((nav) => {
-    if (!getBool('pip.auto_navigate')) return;
-    const toPath = nav.to?.url.pathname;
-    const fromPath = nav.from?.url.pathname;
-    if (!toPath || toPath === fromPath) return;
-    if (/^\/video\//.test(toPath) || /^\/library\//.test(toPath)) return;
-    openPipForCurrentVideo();
-  });
+  openPipOnLeave(openPipForCurrentVideo);
 
   async function onDownload(id: string) {
     dlPending = true;
@@ -592,66 +570,40 @@
       <div class="player-row" class:dragging={panel.dragging}>
         <div class="player-col">
           {#if pipActiveForThis}
-            <div class="pip-placeholder">
-              <div class="pip-thumb">
-                {#if p.video.thumbnailUrl}
-                  <img
-                    src={p.video.thumbnailUrl}
-                    alt=""
-                    use:thumbFallback={{ videoId: p.video.id }}
-                  />
-                {/if}
-                <div class="pip-overlay">
-                  <div class="pip-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="44" height="44">
-                      <path d="M3 5h18v14H3V5zm2 2v10h14V7H5zm7 4h6v4h-6v-4z" fill="currentColor" />
-                    </svg>
-                  </div>
-                  <div class="pip-text">ミニプレイヤーで再生中</div>
-                  <button type="button" class="pip-resume" onclick={() => miniPlayer.close()}>
-                    ここで再生に戻す
-                  </button>
-                </div>
-              </div>
-            </div>
+            <PipPlaceholder
+              thumbnailUrl={p.video.thumbnailUrl}
+              videoId={p.video.id}
+              text="ミニプレイヤーで再生中"
+            >
+              <button type="button" class="pip-resume" onclick={() => miniPlayer.close()}>
+                ここで再生に戻す
+              </button>
+            </PipPlaceholder>
           {:else if pipActiveForOther}
-            <div class="pip-placeholder">
-              <div class="pip-thumb">
-                {#if p.video.thumbnailUrl}
-                  <img
-                    src={p.video.thumbnailUrl}
-                    alt=""
-                    use:thumbFallback={{ videoId: p.video.id }}
-                  />
-                {/if}
-                <div class="pip-overlay">
-                  <div class="pip-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="44" height="44">
-                      <path d="M3 5h18v14H3V5zm2 2v10h14V7H5zm7 4h6v4h-6v-4z" fill="currentColor" />
-                    </svg>
-                  </div>
-                  <div class="pip-text">別の動画がミニプレイヤーで再生中</div>
-                  <div class="pip-other-title">{pipOtherTitle}</div>
-                  <div class="pip-actions">
-                    <button
-                      type="button"
-                      class="pip-resume"
-                      onclick={() => miniPlayer.close()}
-                      title="PiP を閉じてこのページの動画を再生"
-                    >
-                      PiP を閉じてここで再生
-                    </button>
-                    <a
-                      class="pip-link"
-                      href={pipExpandHref}
-                      title="ミニプレイヤーで再生中の動画ページへ"
-                    >
-                      PiP の動画を開く
-                    </a>
-                  </div>
-                </div>
+            <PipPlaceholder
+              thumbnailUrl={p.video.thumbnailUrl}
+              videoId={p.video.id}
+              text="別の動画がミニプレイヤーで再生中"
+            >
+              <div class="pip-other-title">{pipOtherTitle}</div>
+              <div class="pip-actions">
+                <button
+                  type="button"
+                  class="pip-resume"
+                  onclick={() => miniPlayer.close()}
+                  title="PiP を閉じてこのページの動画を再生"
+                >
+                  PiP を閉じてここで再生
+                </button>
+                <a
+                  class="pip-link"
+                  href={pipExpandHref}
+                  title="ミニプレイヤーで再生中の動画ページへ"
+                >
+                  PiP の動画を開く
+                </a>
               </div>
-            </div>
+            </PipPlaceholder>
           {:else}
             <Player
               bind:this={playerRef}
@@ -1551,44 +1503,6 @@
     -webkit-box-orient: vertical;
   }
 
-  .pip-placeholder {
-    background: var(--theme-bg);
-    border-radius: 8px;
-    overflow: hidden;
-    aspect-ratio: 16 / 9;
-    width: 100%;
-    position: relative;
-  }
-  .pip-thumb {
-    position: relative;
-    width: 100%;
-    height: 100%;
-  }
-  .pip-thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    filter: brightness(0.45) blur(4px);
-  }
-  .pip-overlay {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    color: var(--theme-on-overlay);
-  }
-  .pip-icon {
-    color: var(--theme-on-overlay);
-    opacity: 0.85;
-  }
-  .pip-text {
-    font-size: 14px;
-    font-weight: 600;
-    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
-  }
   .pip-resume {
     margin-top: 4px;
     background: var(--theme-accent);

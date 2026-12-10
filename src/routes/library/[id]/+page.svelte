@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { beforeNavigate, goto } from '$app/navigation';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import Player from '$lib/player/Player.svelte';
   import CommentList from '$lib/player/CommentList.svelte';
   import QueueBanner from '$lib/QueueBanner.svelte';
+  import PipPlaceholder from '$lib/player/PipPlaceholder.svelte';
   import CommentSnapshots from '$lib/library/CommentSnapshots.svelte';
   import BurnInExportPanel from '$lib/burnin/BurnInExportPanel.svelte';
   import { BurnInExportController } from '$lib/burnin/exportController.svelte';
@@ -30,9 +31,16 @@
   import { addHistory } from '$lib/stores/history';
   import { getBool, getStr, loadSettings } from '$lib/stores/settings.svelte';
   import { sanitizeDescriptionHtml } from '$lib/sanitize';
-  import { thumbFallback } from '$lib/thumbnail';
   import { miniPlayer } from '$lib/player/miniPlayerStore.svelte';
   import { createPanelResize } from '$lib/player/panelResize.svelte';
+  import {
+    isPipBusy,
+    isPipPlayingHere,
+    isPipPlayingOther,
+    openPipOnLeave,
+    pollWhileHandingOff,
+    togglePipFor,
+  } from '$lib/player/pipHandoff.svelte';
   import { readResumePosition, writeResumePosition } from '$lib/player/resumePosition';
   import {
     advanceQueueAfter,
@@ -234,14 +242,7 @@
 
   function openPipForCurrentVideo(): boolean {
     if (!local || !localSrc) return false;
-    if (miniPlayer.active && miniPlayer.source?.videoId === local.videoId) return false;
-    if (
-      miniPlayer.active &&
-      !!miniPlayer.source?.videoId &&
-      miniPlayer.source.videoId !== local.videoId
-    ) {
-      return false;
-    }
+    if (isPipBusy(local.videoId)) return false;
     const vid = playerRef?.getVideo();
     const t = vid?.currentTime ?? currentTime ?? 0;
     const wasPlaying = vid != null && !vid.paused && !vid.ended;
@@ -272,24 +273,11 @@
   }
 
   function togglePip() {
-    if (miniPlayer.active && miniPlayer.source?.videoId === (local?.videoId ?? '')) {
-      miniPlayer.close();
-      return;
-    }
-    openPipForCurrentVideo();
+    togglePipFor(local?.videoId ?? '', openPipForCurrentVideo);
   }
 
-  let pipActiveForThis = $derived(
-    miniPlayer.active &&
-      miniPlayer.audioOwned &&
-      miniPlayer.source?.videoId === (local?.videoId ?? ''),
-  );
-
-  let pipActiveForOther = $derived(
-    miniPlayer.active &&
-      !!miniPlayer.source?.videoId &&
-      miniPlayer.source.videoId !== (local?.videoId ?? ''),
-  );
+  let pipActiveForThis = $derived(isPipPlayingHere(local?.videoId ?? ''));
+  let pipActiveForOther = $derived(isPipPlayingOther(local?.videoId ?? ''));
   let pipExpandHref = $derived(miniPlayer.expandHref || '/');
   let pipOtherTitle = $derived(miniPlayer.title || 'ミニプレイヤー');
   $effect(() => {
@@ -298,26 +286,15 @@
     }
   });
 
-  $effect(() => {
-    if (!local) return;
-    if (!miniPlayer.active) return;
-    if (miniPlayer.audioOwned) return;
-    if (miniPlayer.source?.videoId !== local.videoId) return;
-    const id = setInterval(() => {
+  pollWhileHandingOff(
+    () => local?.videoId,
+    () => {
       const v = playerRef?.getVideo();
       if (v) miniPlayer.setSourcePaused(v.paused || v.ended);
-    }, 200);
-    return () => clearInterval(id);
-  });
+    },
+  );
 
-  beforeNavigate((nav) => {
-    if (!getBool('pip.auto_navigate')) return;
-    const toPath = nav.to?.url.pathname;
-    const fromPath = nav.from?.url.pathname;
-    if (!toPath || toPath === fromPath) return;
-    if (/^\/video\//.test(toPath) || /^\/library\//.test(toPath)) return;
-    openPipForCurrentVideo();
-  });
+  openPipOnLeave(openPipForCurrentVideo);
 
   async function onDelete(id: string) {
     if (!confirm('ライブラリから完全削除しますか？')) return;
@@ -499,58 +476,40 @@
       <div class="player-row" class:dragging={panel.dragging}>
         <div class="player-col">
           {#if pipActiveForThis}
-            <div class="pip-placeholder">
-              <div class="pip-thumb">
-                {#if lp.thumbnailUrl}
-                  <img src={lp.thumbnailUrl} alt="" use:thumbFallback={{ videoId: lp.videoId }} />
-                {/if}
-                <div class="pip-overlay">
-                  <div class="pip-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="44" height="44">
-                      <path d="M3 5h18v14H3V5zm2 2v10h14V7H5zm7 4h6v4h-6v-4z" fill="currentColor" />
-                    </svg>
-                  </div>
-                  <div class="pip-text">ミニプレイヤーで再生中</div>
-                  <button type="button" class="pip-resume" onclick={() => miniPlayer.close()}>
-                    ここで再生に戻す
-                  </button>
-                </div>
-              </div>
-            </div>
+            <PipPlaceholder
+              thumbnailUrl={lp.thumbnailUrl}
+              videoId={lp.videoId}
+              text="ミニプレイヤーで再生中"
+            >
+              <button type="button" class="pip-resume" onclick={() => miniPlayer.close()}>
+                ここで再生に戻す
+              </button>
+            </PipPlaceholder>
           {:else if pipActiveForOther}
-            <div class="pip-placeholder">
-              <div class="pip-thumb">
-                {#if lp.thumbnailUrl}
-                  <img src={lp.thumbnailUrl} alt="" use:thumbFallback={{ videoId: lp.videoId }} />
-                {/if}
-                <div class="pip-overlay">
-                  <div class="pip-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="44" height="44">
-                      <path d="M3 5h18v14H3V5zm2 2v10h14V7H5zm7 4h6v4h-6v-4z" fill="currentColor" />
-                    </svg>
-                  </div>
-                  <div class="pip-text">別の動画がミニプレイヤーで再生中</div>
-                  <div class="pip-other-title">{pipOtherTitle}</div>
-                  <div class="pip-actions">
-                    <button
-                      type="button"
-                      class="pip-resume"
-                      onclick={() => miniPlayer.close()}
-                      title="PiP を閉じてこのページの動画を再生"
-                    >
-                      PiP を閉じてここで再生
-                    </button>
-                    <a
-                      class="pip-link"
-                      href={pipExpandHref}
-                      title="ミニプレイヤーで再生中の動画ページへ"
-                    >
-                      PiP の動画を開く
-                    </a>
-                  </div>
-                </div>
+            <PipPlaceholder
+              thumbnailUrl={lp.thumbnailUrl}
+              videoId={lp.videoId}
+              text="別の動画がミニプレイヤーで再生中"
+            >
+              <div class="pip-other-title">{pipOtherTitle}</div>
+              <div class="pip-actions">
+                <button
+                  type="button"
+                  class="pip-resume"
+                  onclick={() => miniPlayer.close()}
+                  title="PiP を閉じてこのページの動画を再生"
+                >
+                  PiP を閉じてここで再生
+                </button>
+                <a
+                  class="pip-link"
+                  href={pipExpandHref}
+                  title="ミニプレイヤーで再生中の動画ページへ"
+                >
+                  PiP の動画を開く
+                </a>
               </div>
-            </div>
+            </PipPlaceholder>
           {:else}
             {#key playerKey}
               <Player
@@ -1052,44 +1011,6 @@
     font-size: 12px;
     margin-top: 6px;
     display: inline-block;
-  }
-  .pip-placeholder {
-    background: var(--theme-bg);
-    border-radius: 8px;
-    overflow: hidden;
-    aspect-ratio: 16 / 9;
-    width: 100%;
-    position: relative;
-  }
-  .pip-thumb {
-    position: relative;
-    width: 100%;
-    height: 100%;
-  }
-  .pip-thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    filter: brightness(0.45) blur(4px);
-  }
-  .pip-overlay {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    color: var(--theme-on-overlay);
-  }
-  .pip-icon {
-    color: var(--theme-on-overlay);
-    opacity: 0.85;
-  }
-  .pip-text {
-    font-size: 14px;
-    font-weight: 600;
-    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
   }
   .pip-resume {
     margin-top: 4px;
