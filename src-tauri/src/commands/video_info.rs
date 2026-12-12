@@ -139,6 +139,42 @@ pub async fn resolve_thumbnail_url(
     })
 }
 
+const WATCH_PAGE_BASE: &str = "https://www.nicovideo.jp/watch/";
+
+#[tauri::command]
+pub async fn fetch_watch_html(
+    video_id: String,
+    store: State<'_, Arc<SessionStore>>,
+) -> Result<String> {
+    validate_video_id(&video_id)?;
+    let client = build_nv_client()?;
+    fetch_watch_html_from(&client, WATCH_PAGE_BASE, &video_id, store.cookie_header()).await
+}
+
+async fn fetch_watch_html_from(
+    client: &reqwest::Client,
+    base: &str,
+    video_id: &str,
+    cookie: Option<String>,
+) -> Result<String> {
+    let url = format!("{base}{video_id}");
+    let req = client
+        .get(&url)
+        .header(header::ACCEPT, "text/html,application/xhtml+xml")
+        .header(header::ACCEPT_LANGUAGE, "ja,en-US;q=0.9,en;q=0.8");
+    let resp = nvapi::with_cookie(req, cookie)
+        .send()
+        .await
+        .map_err(ApiError::from)?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(AppError::Other(format!(
+            "視聴ページ取得エラー ({status}): {url}"
+        )));
+    }
+    Ok(resp.text().await.map_err(ApiError::from)?)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoTagInfo {
@@ -198,6 +234,44 @@ pub async fn fetch_video_tags(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn fetch_watch_html_returns_the_page_with_the_session() {
+        let mut server = mockito::Server::new_async().await;
+        let page = server
+            .mock("GET", "/watch/sm9")
+            .match_header("cookie", "user_session=abc")
+            .match_header("accept", "text/html,application/xhtml+xml")
+            .with_status(200)
+            .with_header("content-type", "text/html; charset=utf-8")
+            .with_body("<html>視聴ページ</html>")
+            .create_async()
+            .await;
+        let client = build_nv_client().unwrap();
+        let base = format!("{}/watch/", server.url());
+        let html = fetch_watch_html_from(&client, &base, "sm9", Some("user_session=abc".into()))
+            .await
+            .unwrap();
+        assert_eq!(html, "<html>視聴ページ</html>");
+        page.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn fetch_watch_html_reports_the_http_status() {
+        let mut server = mockito::Server::new_async().await;
+        let _deleted = server
+            .mock("GET", "/watch/sm1")
+            .with_status(403)
+            .with_body("<html>削除</html>")
+            .create_async()
+            .await;
+        let client = build_nv_client().unwrap();
+        let base = format!("{}/watch/", server.url());
+        let err = fetch_watch_html_from(&client, &base, "sm1", None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("403"), "{err}");
+    }
 
     #[test]
     fn parse_related_videos_prefers_stable_url_over_signed_listing() {

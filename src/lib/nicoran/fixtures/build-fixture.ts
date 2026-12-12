@@ -117,11 +117,11 @@ export function buildServerResponseJson(opts: FixtureBuildOptions): string {
   return JSON.stringify(body);
 }
 
-export function buildFixtureHtml(
-  opts: FixtureBuildOptions,
-  attributeOrder: 'name-first' | 'content-first' = 'name-first',
+function wrapServerResponseHtml(
+  json: string,
+  title: string,
+  attributeOrder: 'name-first' | 'content-first',
 ): string {
-  const json = buildServerResponseJson(opts);
   const escaped = htmlEscape(json);
   const meta =
     attributeOrder === 'name-first'
@@ -131,11 +131,54 @@ export function buildFixtureHtml(
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>ranking fixture: ${opts.label} ${opts.term}</title>
+<title>${title}</title>
 ${meta}
 </head>
 <body>
 <div id="app">noop</div>
 </body>
 </html>`;
+}
+
+export function buildFixtureHtml(
+  opts: FixtureBuildOptions,
+  attributeOrder: 'name-first' | 'content-first' = 'name-first',
+): string {
+  return wrapServerResponseHtml(
+    buildServerResponseJson(opts),
+    `ranking fixture: ${opts.label} ${opts.term}`,
+    attributeOrder,
+  );
+}
+
+export type WatchFixtureTag = { name: string; isLocked: boolean };
+
+export function buildWatchServerResponseJson(tags: ReadonlyArray<WatchFixtureTag>): string {
+  return JSON.stringify({
+    meta: { status: 200, code: 'HTTP_200' },
+    data: {
+      metadata: { title: 'テスト動画 - ニコニコ動画' },
+      response: {
+        $watchV4: {
+          data: {
+            responseType: 'normal',
+            video: { id: 'sm9', title: 'テスト動画' },
+            tags: { items: tags, hasR18Tag: false, isPublishedNicoscript: false },
+          },
+        },
+        pcweb: {},
+      },
+    },
+  });
+}
+
+export function buildWatchHtml(
+  tags: ReadonlyArray<WatchFixtureTag>,
+  attributeOrder: 'name-first' | 'content-first' = 'name-first',
+): string {
+  return wrapServerResponseHtml(
+    buildWatchServerResponseJson(tags),
+    'watch fixture',
+    attributeOrder,
+  );
 }

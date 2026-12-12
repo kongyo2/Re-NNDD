@@ -1,4 +1,5 @@
-import { fetchVideoTags } from '$lib/api';
+import { fetchVideoTags, fetchWatchHtml, type VideoTagInfo } from '$lib/api';
+import { extractWatchTags } from '$lib/nicoran';
 import type { RankingTagInfo } from '$lib/stores/ngRules';
 
 type CacheEntry = { tags: RankingTagInfo[]; fetchedAt: number };
@@ -54,8 +55,23 @@ export function getCachedTags(videoId: string): RankingTagInfo[] | undefined {
   return entry.tags;
 }
 
-async function fetchOne(videoId: string): Promise<RankingTagInfo[]> {
-  const tags = await fetchVideoTags(videoId);
+export type VideoTagSources = {
+  fetchWatchHtml: (videoId: string) => Promise<string>;
+  fetchVideoTags: (videoId: string) => Promise<VideoTagInfo[]>;
+};
+
+const defaultSources: VideoTagSources = { fetchWatchHtml, fetchVideoTags };
+
+export async function fetchVideoTagsWithFallback(
+  videoId: string,
+  sources: VideoTagSources = defaultSources,
+): Promise<RankingTagInfo[]> {
+  let tags: VideoTagInfo[];
+  try {
+    tags = extractWatchTags(await sources.fetchWatchHtml(videoId)).tags;
+  } catch {
+    tags = await sources.fetchVideoTags(videoId);
+  }
   return tags.map((t) => ({ name: t.name, isLocked: t.isLocked }));
 }
 
@@ -95,7 +111,7 @@ export async function fetchTagsBulk(
       const my = idx++;
       const id = toFetch[my];
       try {
-        const tags = await fetchOne(id);
+        const tags = await fetchVideoTagsWithFallback(id);
         memCache.set(id, { tags, fetchedAt: Date.now() });
         result.set(id, tags);
       } catch {
