@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
 
 import { bindShortcuts, type PlayerActions } from './shortcuts';
 
@@ -30,21 +30,28 @@ function press(target: HTMLElement, key: string) {
   return ev;
 }
 
+function input(type: string, parent: HTMLElement = document.body) {
+  const el = document.createElement('input');
+  el.type = type;
+  parent.appendChild(el);
+  return el;
+}
+
 describe('bindShortcuts', () => {
   let unbind: (() => void) | null = null;
   afterEach(() => {
     unbind?.();
     unbind = null;
     document.body.innerHTML = '';
-    vi.restoreAllMocks();
   });
 
-  test('シークバーや音量のスライダーにフォーカスがあってもショートカットが効く', () => {
+  test('プレイヤーのスライダーにフォーカスがあってもショートカットが効く', () => {
     const a = actions();
     unbind = bindShortcuts(window, a);
-    const range = document.createElement('input');
-    range.type = 'range';
-    document.body.appendChild(range);
+    const controls = document.createElement('div');
+    controls.setAttribute('data-player-controls', '');
+    document.body.appendChild(controls);
+    const range = input('range', controls);
     const ev = press(range, ' ');
     press(range, 'f');
     press(range, 'ArrowRight');
@@ -52,24 +59,26 @@ describe('bindShortcuts', () => {
     expect(ev.defaultPrevented).toBe(true);
   });
 
-  test('ボタンやチェックボックスにフォーカスがあっても効く', () => {
+  test('プレイヤー外のスライダーやチェックボックスは自分のキー操作を優先する', () => {
     const a = actions();
     unbind = bindShortcuts(window, a);
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    document.body.appendChild(cb);
-    press(cb, 'c');
-    expect(a.calls).toEqual(['toggleComments']);
+    const range = input('range');
+    const checkbox = input('checkbox');
+    const radio = input('radio');
+    const spaceOnCheckbox = press(checkbox, ' ');
+    press(range, 'ArrowRight');
+    press(radio, ' ');
+    expect(a.calls).toEqual([]);
+    expect(spaceOnCheckbox.defaultPrevented).toBe(false);
   });
 
   test('文字入力欄・テキストエリア・セレクトでは効かない', () => {
     const a = actions();
     unbind = bindShortcuts(window, a);
-    const text = document.createElement('input');
-    text.type = 'text';
+    const text = input('text');
     const area = document.createElement('textarea');
     const select = document.createElement('select');
-    document.body.append(text, area, select);
+    document.body.append(area, select);
     press(text, ' ');
     press(area, 'f');
     press(select, 'ArrowDown');

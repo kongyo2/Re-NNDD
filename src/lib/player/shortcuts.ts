@@ -15,13 +15,17 @@ export type PlayerActions = {
 };
 
 export function bindShortcuts(target: HTMLElement | Window, a: PlayerActions): () => void {
-  // シークバー・音量などのスライダーやボタンは文字入力ではないので、フォーカスが
-  // 残っていてもショートカットを効かせる (触った後に Space / F が効かなくならないように)。
-  const NON_TEXT_INPUTS = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset']);
+  // プレイヤーのシークバー・音量スライダーにフォーカスが残っていてもショートカットを
+  // 効かせる (触った後に Space / F が効かなくならないように)。ほかの入力欄
+  // (チェックボックスや焼き込みパネルのスライダーなど) は自分のキー操作を優先する。
   function isTextField(el: EventTarget | null): boolean {
     if (!(el instanceof HTMLElement)) return false;
     const tag = el.tagName;
-    if (tag === 'INPUT') return !NON_TEXT_INPUTS.has((el as HTMLInputElement).type);
+    if (tag === 'INPUT') {
+      const isPlayerSlider =
+        (el as HTMLInputElement).type === 'range' && el.closest('[data-player-controls]') != null;
+      return !isPlayerSlider;
+    }
     return tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
   }
 

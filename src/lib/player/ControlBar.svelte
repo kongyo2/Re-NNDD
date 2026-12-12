@@ -237,7 +237,7 @@
   let volumeLevel = $derived(muted || volume === 0 ? 0 : volume < 0.5 ? 1 : 2);
 </script>
 
-<div class="bar">
+<div class="bar" data-player-controls>
   <div class="seek">
     <span class="time" style:min-width="{timeMinCh}ch">{formatDuration(shownTime)}</span>
     <div
