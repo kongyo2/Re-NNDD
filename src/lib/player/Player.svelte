@@ -2,11 +2,13 @@
   import { onDestroy, onMount } from 'svelte';
   import Hls from 'hls.js';
   import type { Level } from 'hls.js';
+  import hlsWorkerUrl from 'hls.js/dist/hls.worker.js?url';
   import CommentLayer from './CommentLayer.svelte';
   import ControlBar from './ControlBar.svelte';
   import { bindShortcuts, type PlayerActions } from './shortcuts';
   import { disableSubtleCryptoOnce } from './disableSubtleCrypto';
   import { TauriHlsLoader } from './tauriHlsLoader';
+  import { isWebKitEngine } from './niconiComments';
   import { pickBestLevelIndex } from './levels';
   import { canvasHasRenderedVideoPixels, containSize, screenshotFileName } from './screenshot';
   import type { PlayerComment } from './types';
@@ -72,6 +74,16 @@
   let stage = $state<HTMLDivElement | null>(null);
   let video = $state<HTMLVideoElement | null>(null);
   let commentLayer = $state<CommentLayer | undefined>();
+  // WebKit (GStreamer) ではシーク中にデコード途中のフレームが見えるので映像を隠す。
+  // Chromium (WebView2) は直前のフレームを保ったままシークするため、隠すとシークや
+  // シークバーのドラッグのたびに黒く点滅するだけなので隠さない。
+  const maskWhileSeeking = isWebKitEngine();
+  // hls.js の ESM 版は workerPath を渡さないと Worker を使わず、セグメントの復号と
+  // トランスマックスをメインスレッドで行う (取得のたびに数十 ms 固まり、映像やコメントが
+  // カクつく)。Chromium (WebView2) では同梱の Worker と WebCrypto に任せる。
+  // WebKitGTK は SubtleCrypto の AES-CBC が壊れているため、従来どおり crypto.subtle を
+  // 隠してメインスレッドの JS AES を使う (Worker の中の crypto.subtle は隠せない)。
+  const hlsWorkerPath = isWebKitEngine() ? null : hlsWorkerUrl;
   let audioEl = $state<HTMLAudioElement | null>(null);
   let hls: Hls | null = null;
   let isSeeking = $state(false);
@@ -307,9 +319,10 @@
     stallRecoveryAttempts = 0;
     consecutiveLoadedFrags = 0;
     if (Hls.isSupported()) {
-      disableSubtleCryptoOnce();
+      if (!hlsWorkerPath) disableSubtleCryptoOnce();
       hls = new Hls({
         enableWorker: true,
+        workerPath: hlsWorkerPath,
         debug: false,
         loader: TauriHlsLoader,
         enableSoftwareAES: true,
@@ -1000,7 +1013,7 @@
     syncAudioVolume();
   }
   function onSeeking() {
-    isSeeking = true;
+    if (maskWhileSeeking) isSeeking = true;
     if (seekUnhideTimer) clearTimeout(seekUnhideTimer);
     syncAudioSeek();
   }
@@ -1336,6 +1349,7 @@
         onTogglePip={() => onTogglePip?.()}
         pluginActions={pluginPlayerActions()}
         {storyboard}
+        fullscreen={isFullscreen}
       />
     </div>
   {/if}

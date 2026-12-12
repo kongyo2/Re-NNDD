@@ -15,10 +15,14 @@ export type PlayerActions = {
 };
 
 export function bindShortcuts(target: HTMLElement | Window, a: PlayerActions): () => void {
+  // シークバー・音量などのスライダーやボタンは文字入力ではないので、フォーカスが
+  // 残っていてもショートカットを効かせる (触った後に Space / F が効かなくならないように)。
+  const NON_TEXT_INPUTS = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset']);
   function isTextField(el: EventTarget | null): boolean {
     if (!(el instanceof HTMLElement)) return false;
     const tag = el.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    if (tag === 'INPUT') return !NON_TEXT_INPUTS.has((el as HTMLInputElement).type);
+    return tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
   }
 
   function onKey(event: KeyboardEvent) {
