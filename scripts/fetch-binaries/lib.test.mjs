@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -244,6 +245,18 @@ describe('installSidecar', () => {
     await expect(install(impl, { force: true })).resolves.toBe('installed');
     expect(calls).toHaveLength(2);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    '照合の通るファイルに実行権限が無ければ付け直す',
+    async () => {
+      const { impl, calls } = fakeFetch({ [url]: ytdlp });
+      await install(impl);
+      chmodSync(dest(), 0o644);
+      await expect(install(impl)).resolves.toBe('unchanged');
+      expect(statSync(dest()).mode & 0o777).toBe(0o755);
+      expect(calls).toHaveLength(1);
+    },
+  );
 
   it('中身が違うもの (空のスタブや別の版) が置いてあれば取り直す', async () => {
     writeFileSync(dest(), '');

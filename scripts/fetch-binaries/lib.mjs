@@ -9,6 +9,7 @@ import {
   realpath,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -155,6 +156,12 @@ function assertSha256(data, expected, label) {
   }
 }
 
+async function ensureExecutable(file) {
+  if (process.platform === 'win32') return;
+  const { mode } = await stat(file);
+  if ((mode & 0o111) !== 0o111) await chmod(file, 0o755);
+}
+
 async function writeExecutable(dest, data) {
   await mkdir(path.dirname(dest), { recursive: true });
   const partial = `${dest}.${process.pid}.partial`;
@@ -183,6 +190,7 @@ export async function installSidecar({
 }) {
   const dest = path.join(binDir, sidecarFileName(tool, target));
   if (!force && (await fileSha256(dest)) === (entry.extract?.sha256 ?? entry.sha256)) {
+    await ensureExecutable(dest);
     log(`==> ${tool} ${version}: 取得済み (${dest})`);
     return 'unchanged';
   }
