@@ -182,13 +182,38 @@ pub struct VideoTagInfo {
     pub is_locked: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoInfoSummary {
+    pub tags: Vec<VideoTagInfo>,
+    pub genre: Option<String>,
+}
+
+#[tauri::command]
+pub async fn fetch_video_info(
+    video_id: String,
+    store: State<'_, Arc<SessionStore>>,
+) -> Result<VideoInfoSummary> {
+    validate_video_id(&video_id)?;
+    video_info_summary(&video_id, store.inner()).await
+}
+
 #[tauri::command]
 pub async fn fetch_video_tags(
     video_id: String,
     store: State<'_, Arc<SessionStore>>,
 ) -> Result<Vec<VideoTagInfo>> {
     validate_video_id(&video_id)?;
+    Ok(video_info_summary(&video_id, store.inner()).await?.tags)
+}
 
+fn tag_infos(tags: impl IntoIterator<Item = (String, bool)>) -> Vec<VideoTagInfo> {
+    tags.into_iter()
+        .map(|(name, is_locked)| VideoTagInfo { name, is_locked })
+        .collect()
+}
+
+async fn video_info_summary(video_id: &str, store: &Arc<SessionStore>) -> Result<VideoInfoSummary> {
     let client = build_nv_client()?;
     let url = format!("https://ext.nicovideo.jp/api/getthumbinfo/{video_id}");
     let req = client.get(&url).header(header::ACCEPT, THUMBINFO_ACCEPT);
@@ -196,13 +221,10 @@ pub async fn fetch_video_tags(
         Ok(resp) if resp.status().is_success() => {
             let xml = resp.text().await.map_err(ApiError::from)?;
             if let Some(tags) = thumbinfo::parse_thumbinfo_tags(&xml) {
-                return Ok(tags
-                    .into_iter()
-                    .map(|t| VideoTagInfo {
-                        name: t.name,
-                        is_locked: t.is_locked,
-                    })
-                    .collect());
+                return Ok(VideoInfoSummary {
+                    tags: tag_infos(tags.into_iter().map(|t| (t.name, t.is_locked))),
+                    genre: thumbinfo::parse_thumbinfo_genre(&xml),
+                });
             }
             tracing::debug!(%video_id, "getthumbinfo returned no tags; trying watch data");
         }
@@ -214,20 +236,15 @@ pub async fn fetch_video_tags(
         }
     }
 
-    let watch = NiconicoWatchClient::new(Arc::clone(&store)).map_err(AppError::from)?;
+    let watch = NiconicoWatchClient::new(Arc::clone(store)).map_err(AppError::from)?;
     let page = watch
-        .fetch_watch_data(&video_id)
+        .fetch_watch_data(video_id)
         .await
         .map_err(AppError::from)?;
-    Ok(page
-        .video
-        .tags
-        .into_iter()
-        .map(|t| VideoTagInfo {
-            name: t.name,
-            is_locked: t.is_locked,
-        })
-        .collect())
+    Ok(VideoInfoSummary {
+        tags: tag_infos(page.video.tags.into_iter().map(|t| (t.name, t.is_locked))),
+        genre: page.genre.map(|g| g.label),
+    })
 }
 
 #[cfg(test)]

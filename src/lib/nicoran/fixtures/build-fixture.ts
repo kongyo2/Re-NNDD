@@ -153,7 +153,12 @@ export function buildFixtureHtml(
 
 export type WatchFixtureTag = { name: string; isLocked: boolean };
 
-export function buildWatchServerResponseJson(tags: ReadonlyArray<WatchFixtureTag>): string {
+export type WatchFixtureGenre = { key?: string; label?: string; isNotSet?: boolean } | null;
+
+export function buildWatchServerResponseJson(
+  tags: ReadonlyArray<WatchFixtureTag>,
+  genre: WatchFixtureGenre = { key: 'game', label: 'ゲーム', isNotSet: false },
+): string {
   return JSON.stringify({
     meta: { status: 200, code: 'HTTP_200' },
     data: {
@@ -164,6 +169,7 @@ export function buildWatchServerResponseJson(tags: ReadonlyArray<WatchFixtureTag
             responseType: 'normal',
             video: { id: 'sm9', title: 'テスト動画' },
             tags: { items: tags, hasR18Tag: false, isPublishedNicoscript: false },
+            genre,
           },
         },
         pcweb: {},
@@ -175,9 +181,10 @@ export function buildWatchServerResponseJson(tags: ReadonlyArray<WatchFixtureTag
 export function buildWatchHtml(
   tags: ReadonlyArray<WatchFixtureTag>,
   attributeOrder: 'name-first' | 'content-first' = 'name-first',
+  genre?: WatchFixtureGenre,
 ): string {
   return wrapServerResponseHtml(
-    buildWatchServerResponseJson(tags),
+    buildWatchServerResponseJson(tags, genre),
     'watch fixture',
     attributeOrder,
   );

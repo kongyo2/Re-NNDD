@@ -119,6 +119,15 @@ export async function fetchWatchHtml(videoId: string): Promise<string> {
   return invoke<string>('fetch_watch_html', { videoId });
 }
 
+export type VideoInfoSummary = {
+  tags: VideoTagInfo[];
+  genre: string | null;
+};
+
+export async function fetchVideoInfo(videoId: string): Promise<VideoInfoSummary> {
+  return invoke<VideoInfoSummary>('fetch_video_info', { videoId });
+}
+
 export async function fetchHlsResource(
   url: string,
   rangeStart?: number,
