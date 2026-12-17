@@ -27,11 +27,17 @@ export function createPersistedStore<T>(options: {
   };
 }
 
-export interface PersistedCollection<Item extends { id: string }> extends PersistedStore<Item[]> {
+export interface PersistedCollection<
+  Item extends { id: string; updatedAt: number },
+> extends PersistedStore<Item[]> {
   getById: (id: string) => Item | undefined;
+  /** id の要素を fn で書き換え、fn が false を返さなければ updatedAt を更新して保存し、その要素を返す */
+  edit: (id: string, fn: (item: Item) => unknown) => Item | undefined;
 }
 
-export function createPersistedCollection<Item extends { id: string }>(options: {
+export const rand36 = () => Math.random().toString(36).slice(2, 8);
+
+export function createPersistedCollection<Item extends { id: string; updatedAt: number }>(options: {
   key: string;
   fallback?: () => Item[];
   validate?: (parsed: unknown) => Item[];
@@ -44,5 +50,13 @@ export function createPersistedCollection<Item extends { id: string }>(options: 
   return {
     ...base,
     getById: (id: string) => base.read().find((x) => x.id === id),
+    edit: (id, fn) => {
+      const list = base.read();
+      const item = list.find((x) => x.id === id);
+      if (!item || fn(item) === false) return undefined;
+      item.updatedAt = Date.now();
+      base.write(list);
+      return item;
+    },
   };
 }
