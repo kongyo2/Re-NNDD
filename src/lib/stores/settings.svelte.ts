@@ -366,7 +366,8 @@ export const SETTING_DEFS = [
 export type SettingKey = (typeof SETTING_DEFS)[number]['key'];
 
 const cache = $state<Record<string, string>>({});
-let loaded = false;
+// テンプレートの {#if !isLoaded()} が読み込み完了で切り替わるよう、リアクティブにする
+let loaded = $state(false);
 let loadPromise: Promise<void> | null = null;
 
 const LS_THEME_KEY = 'appearance.theme';
