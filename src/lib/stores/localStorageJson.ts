@@ -1,6 +1,11 @@
-/** localStorage (session なら sessionStorage)。使えない環境では undefined */
-export const storage = (session = false): Storage | undefined =>
-  session ? globalThis.sessionStorage : globalThis.localStorage;
+/** localStorage (session なら sessionStorage)。無い環境やアクセス自体が拒否される環境では undefined */
+export function storage(session = false): Storage | undefined {
+  try {
+    return session ? globalThis.sessionStorage : globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
 
 export function readJson<T>(
   key: string,
