@@ -1,6 +1,9 @@
 import { beforeNavigate } from '$app/navigation';
+import { page } from '$app/state';
 import { getBool } from '$lib/stores/settings.svelte';
-import { miniPlayer } from './miniPlayerStore.svelte';
+import { miniPlayer, type MiniSource } from './miniPlayerStore.svelte';
+import { readResumePosition, writeResumePosition } from './resumePosition';
+import type { PlayerComment } from './types';
 
 // 再生ページ (/video/[id] と /library/[id]) とミニプレイヤーの間の引き継ぎに関する共通処理。
 
@@ -14,20 +17,15 @@ export function isPipPlayingOther(videoId: string): boolean {
   return miniPlayer.active && !!miniPlayer.source?.videoId && miniPlayer.source.videoId !== videoId;
 }
 
+const isPipOn = (videoId: string) => miniPlayer.active && miniPlayer.source?.videoId === videoId;
+
 /** ミニプレイヤーが既にこの動画か別の動画を再生していて、新しく開けないか */
-export function isPipBusy(videoId: string): boolean {
-  if (miniPlayer.active && miniPlayer.source?.videoId === videoId) return true;
-  return isPipPlayingOther(videoId);
-}
+export const isPipBusy = (videoId: string): boolean =>
+  isPipOn(videoId) || isPipPlayingOther(videoId);
 
 /** この動画をミニプレイヤーで再生中なら閉じ、そうでなければ `open` でミニプレイヤーを開く */
-export function togglePipFor(videoId: string, open: () => void): void {
-  if (miniPlayer.active && miniPlayer.source?.videoId === videoId) {
-    miniPlayer.close();
-    return;
-  }
-  open();
-}
+export const togglePipFor = (videoId: string, open: () => void): void =>
+  isPipOn(videoId) ? miniPlayer.close() : open();
 
 /**
  * 再生ページ以外へ移動するとき、`pip.auto_navigate` が有効なら `open` でミニプレイヤーに引き継ぐ。
@@ -55,11 +53,58 @@ export function pollWhileHandingOff(
 ): void {
   $effect(() => {
     const id = videoId();
-    if (id == null) return;
-    if (!miniPlayer.active) return;
-    if (miniPlayer.audioOwned) return;
-    if (miniPlayer.source?.videoId !== id) return;
+    if (id == null || !isHandingOff(id)) return;
     const timer = setInterval(poll, 200);
     return () => clearInterval(timer);
   });
+}
+
+/** ページ側のプレイヤーが音声を持ったまま、この動画をミニプレイヤーへ引き継いでいるか */
+const isHandingOff = (videoId: string) =>
+  miniPlayer.active && !miniPlayer.audioOwned && miniPlayer.source?.videoId === videoId;
+
+/**
+ * 再生ページの再生位置を保存し (resumeId)、この動画 (pipId) をミニプレイヤーへ
+ * 引き継いでいる間はミニプレイヤーにも位置を伝える。
+ */
+export function trackTime(time: number, resumeId?: string, pipId?: string): void {
+  if (resumeId !== undefined && time > 0) writeResumePosition(resumeId, time);
+  if (pipId !== undefined && isHandingOff(pipId)) miniPlayer.setHandoffTime(time);
+}
+
+/**
+ * 再生ページの開始位置。ミニプレイヤーから戻ってきた位置、保存した再生位置の順に使う
+ * (再生位置の再開が無効なら 0)。保存した位置が無ければ fallback があればその値。
+ */
+export function resumeAt(videoId: string, fallback?: () => number): number {
+  const pipPos = miniPlayer.consumeReturnPosition(videoId);
+  if (pipPos > 0) return pipPos;
+  if (!getBool('playback.resume_enabled')) return 0;
+  const saved = readResumePosition(videoId);
+  return saved > 0 || !fallback ? saved : fallback();
+}
+
+/** 再生ページの動画を t 秒からミニプレイヤーで開く。開いたら true */
+export function openPipFromPage(o: {
+  source: MiniSource;
+  title: string;
+  t: number;
+  wasPlaying: boolean;
+  comments: PlayerComment[];
+  rawComments: PlayerComment[];
+  loop: boolean;
+}): boolean {
+  const expandHref = page.url.pathname + (page.url.search ?? '');
+  if (o.source.videoId) writeResumePosition(o.source.videoId, o.t);
+  miniPlayer.open({
+    source: o.source,
+    title: o.title,
+    comments: o.comments,
+    rawComments: o.rawComments,
+    resumePosition: o.t,
+    expandHref,
+    loop: o.loop,
+    wasPlaying: o.wasPlaying,
+  });
+  return true;
 }
