@@ -438,6 +438,12 @@ function parseValue(def: SettingDef<unknown>, raw: string | undefined): unknown 
       const n = Number(raw);
       return Number.isFinite(n) ? n : def.default;
     }
+    case 'select': {
+      // 再生速度のように既定値が数値の選択肢は数値で返す (保存値は '1.0' などの文字列のまま)
+      if (typeof def.default !== 'number') return raw;
+      const n = raw.trim() === '' ? NaN : Number(raw);
+      return Number.isFinite(n) ? n : def.default;
+    }
     default:
       return raw;
   }
