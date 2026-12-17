@@ -62,6 +62,36 @@ export function addNgRule(rule: Omit<NgRule, 'id' | 'createdAt' | 'hitCount'>): 
   return r;
 }
 
+type NgRuleInput = Omit<NgRule, 'id' | 'createdAt' | 'hitCount'>;
+
+function rankingTagKind(r: Pick<NgRule, 'targetType' | 'tagKind'>): NgTagKind | undefined {
+  return r.targetType === 'tag' ? (r.tagKind ?? 'both') : undefined;
+}
+
+/** 同じ条件で有効なランキング NG が既にあれば返す */
+export function findRankingNgDuplicate(
+  rules: readonly NgRule[],
+  rule: NgRuleInput,
+): NgRule | undefined {
+  return rules.find(
+    (r) =>
+      r.enabled &&
+      r.scopeRanking &&
+      r.targetType === rule.targetType &&
+      r.matchMode === rule.matchMode &&
+      r.pattern === rule.pattern &&
+      rankingTagKind(r) === rankingTagKind(rule) &&
+      (r.ignoreCase === true) === (rule.ignoreCase === true) &&
+      (r.ignoreNewlines === true) === (rule.ignoreNewlines === true),
+  );
+}
+
+/** ランキング NG を追加する。同じ条件のルールが既にあれば追加せず null を返す */
+export function addRankingNgRule(rule: NgRuleInput): NgRule | null {
+  if (findRankingNgDuplicate(read(), rule)) return null;
+  return addNgRule(rule);
+}
+
 export function updateNgRule(id: string, patch: Partial<NgRule>): void {
   const list = read();
   const idx = list.findIndex((r) => r.id === id);
