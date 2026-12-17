@@ -13,7 +13,6 @@ export function formatNumber(n: number | undefined): string {
   return n.toLocaleString('ja-JP');
 }
 
-/** 年月日だけを 2 桁の月日で表示する toLocale*String の設定 */
 export const YMD = { year: 'numeric', month: '2-digit', day: '2-digit' } as const;
 
 export function formatDate(iso: string | undefined): string {
@@ -27,7 +26,6 @@ export function formatDate(iso: string | undefined): string {
   }
 }
 
-/** map が key を自分のプロパティとして持てばその値、無ければ fallback */
 export const pick = <V, F>(map: Record<string, V>, key: string | null | undefined, fallback: F) =>
   key != null && Object.hasOwn(map, key) ? map[key] : fallback;
 

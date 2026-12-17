@@ -6,7 +6,6 @@ const META_RE_NAME_FIRST =
 const META_RE_CONTENT_FIRST =
   /<meta\s+content=(?:"([^"]*)"|'([^']*)')\s+name=["']server-response["']/i;
 
-/** meta[name="server-response"] の content を正規表現で取り出し、decode で文字参照を戻す */
 export const regexExtractor = (name: ExtractorName, decode: (s: string) => string): Extractor => ({
   name,
   extract(html: string): string {

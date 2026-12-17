@@ -96,7 +96,6 @@ export function deleteSmartPlaylist(id: string): boolean {
   return true;
 }
 
-/** 前後の空白を除き、空のものと重複を落とす */
 export const cleanList = (xs: string[]) =>
   Array.from(new Set(xs.map((t) => t.trim()).filter((t) => t.length > 0)));
 

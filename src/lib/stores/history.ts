@@ -46,7 +46,6 @@ export function addHistory(item: Omit<HistoryItem, 'playedAt'>) {
   });
 }
 
-/** オンライン再生した動画を履歴に足す */
 export const addOnlineHistory = (p: PlaybackPayload) =>
   addHistory({
     videoId: p.video.id,
@@ -57,7 +56,6 @@ export const addOnlineHistory = (p: PlaybackPayload) =>
     viewCount: p.video.viewCount,
   });
 
-/** ライブラリで再生した動画を履歴に足す */
 export const addLocalHistory = (p: LocalPlaybackPayload) =>
   addHistory({
     videoId: p.videoId,

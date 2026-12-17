@@ -72,7 +72,6 @@
     }
   });
 
-  /** 再生中の動画の再生位置を保存する */
   function keepResume(t: number) {
     const id = miniPlayer.source?.videoId;
     if (id && t > 0) writeResumePosition(id, t);
@@ -321,7 +320,6 @@
   let dragStart: Gesture | null = null;
   let resizeStart: Gesture | null = null;
 
-  /** ポインタを捕まえ、開始時の位置と大きさを返す */
   function grab(e: PointerEvent): Gesture {
     const g = miniPlayer.geometry;
     const s = { x: e.clientX, y: e.clientY, w: g.width, gx: g.x, gy: g.y, pid: e.pointerId };
@@ -329,7 +327,6 @@
     return s;
   }
 
-  /** ポインタを放す。戻り値は開始状態を消すための null */
   function release(e: PointerEvent): null {
     try {
       (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);

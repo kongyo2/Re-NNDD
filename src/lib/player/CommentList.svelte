@@ -67,7 +67,6 @@
     menuFor = null;
   }
 
-  /** コメントの NG ルールを足し、トーストを出してメニューを閉じる */
   function ngComment(
     targetType: 'comment_body' | 'comment_user',
     matchMode: NgMatchMode,

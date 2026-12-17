@@ -74,7 +74,6 @@ class MiniPlayerStore {
     this.geometry = loadGeometry();
   }
 
-  /** open / replaceSource に共通の切り替え */
   #load(args: { source: MiniSource; title: string; expandHref: string; resumePosition?: number }) {
     this.source = args.source;
     this.title = args.title;

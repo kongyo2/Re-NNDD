@@ -6,7 +6,6 @@ import type { PluginInfo } from '$lib/plugins/types';
 import { resetRawSetting, setRawSetting } from '$lib/stores/settings.svelte';
 import type { SettingsNotice } from './notice';
 
-/** プラグインの ZIP を選ばせる。キャンセルされたら null */
 async function pickPluginZip(): Promise<string | null> {
   const selected = await openDialog({
     multiple: false,
@@ -17,14 +16,12 @@ async function pickPluginZip(): Promise<string | null> {
   return selected;
 }
 
-/** 設定ページの「プラグイン」セクションの状態と操作 */
 export class PluginManager {
   list = $state<PluginInfo[]>([]);
   loaded = $state(false);
   busyId = $state<string | null>(null);
   message = $state<SettingsNotice | null>(null);
 
-  /** fn を実行し、失敗したら「failure: エラー」をメッセージ欄に出す */
   async #try(failure: string, fn: () => Promise<unknown>) {
     try {
       await fn();
@@ -33,7 +30,6 @@ export class PluginManager {
     }
   }
 
-  /** info の操作中は busyId を立てる */
   async #busy(info: PluginInfo, failure: string, fn: () => Promise<void>) {
     this.busyId = info.pluginId;
     this.message = null;
@@ -84,7 +80,6 @@ export class PluginManager {
     });
   }
 
-  /** ZIP を選ばせてインストールし、ok の文言を出す */
   async #install(overwrite: boolean, ok: (installed: PluginInfo) => string) {
     const selected = await pickPluginZip();
     if (selected === null) return;

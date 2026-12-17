@@ -62,7 +62,6 @@ function rankingTagKind(r: Pick<NgRule, 'targetType' | 'tagKind'>): NgTagKind | 
   return r.targetType === 'tag' ? (r.tagKind ?? 'both') : undefined;
 }
 
-/** 同じ条件で有効なランキング NG が既にあれば返す */
 export function findRankingNgDuplicate(
   rules: readonly NgRule[],
   rule: NgRuleInput,
@@ -80,7 +79,6 @@ export function findRankingNgDuplicate(
   );
 }
 
-/** ランキング NG を追加する。同じ条件のルールが既にあれば追加せず null を返す */
 export function addRankingNgRule(rule: NgRuleInput): NgRule | null {
   if (findRankingNgDuplicate(read(), rule)) return null;
   return addNgRule(rule);
@@ -253,7 +251,6 @@ export type SearchHitLike = {
 
 type BlockResult = { blocked: boolean; ruleId?: string };
 
-/** scope が有効なルールを順に見て、hits が真になった最初のルールで止める */
 function firstBlocking(
   rules: NgRule[],
   scope: 'scopeSearch' | 'scopeComment' | 'scopeRanking',

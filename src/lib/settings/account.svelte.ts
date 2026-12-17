@@ -27,7 +27,6 @@ export function summarizeLogin(result: LoginResult): SettingsNotice {
   }
 }
 
-/** 設定ページの「アカウント」カードの状態とログイン操作 */
 export class AccountController {
   loggedIn = $state(false);
   email = $state('');
@@ -61,12 +60,10 @@ export class AccountController {
 
   #notify: (notice: SettingsNotice | null) => void;
 
-  /** `notify` はページ上部のメッセージ欄を更新する */
   constructor(notify: (notice: SettingsNotice | null) => void) {
     this.#notify = notify;
   }
 
-  /** flag を立てて fn を実行し、失敗はページ上部のメッセージ欄に出す。clear なら先にメッセージを消す */
   async #run(flag: 'pending' | 'loginWindowOpen', clear: boolean, fn: () => Promise<void>) {
     this[flag] = true;
     if (clear) this.#notify(null);

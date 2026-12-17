@@ -67,7 +67,6 @@ export function clearQueue(): void {
   writeQueue(null);
 }
 
-/** キュー内で videoId がある位置 (無ければ -1) */
 export const queueIndexOf = (q: PlaybackQueue, videoId: string) =>
   q.items.findIndex((it) => it.videoId === videoId);
 

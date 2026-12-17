@@ -15,10 +15,6 @@ export const SETTINGS_SECTIONS: { id: string; label: string; description?: strin
   { id: 'plugins', label: 'プラグイン', description: 'インストール済みプラグインの管理' },
 ];
 
-/**
- * select に渡す、現在値に対応する選択肢の value。
- * 数値の設定は保存値 '1.0' と既定値 1 のように表記が違っても同じ選択肢を選ぶ。
- */
 export function selectedOptionValue(
   def: { options?: readonly { value: string }[] },
   current: unknown,
@@ -34,7 +30,6 @@ export function selectedOptionValue(
   return str;
 }
 
-/** セクションに属する設定定義を表示順に返す */
 export function defsForSection(id: string) {
   return [...SETTING_DEFS].filter((d) => d.section === id).sort((a, b) => a.order - b.order);
 }

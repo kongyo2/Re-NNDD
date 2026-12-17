@@ -1,4 +1,3 @@
-/** localStorage (session なら sessionStorage)。無い環境やアクセス自体が拒否される環境では undefined */
 export function storage(session = false): Storage | undefined {
   try {
     return session ? globalThis.sessionStorage : globalThis.localStorage;

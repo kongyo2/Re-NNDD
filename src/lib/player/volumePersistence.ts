@@ -1,7 +1,6 @@
 const VOLUME_KEY = 'player.lastVolume.v1';
 const MUTED_KEY = 'player.lastMuted.v1';
 
-/** ブラウザ外や localStorage の例外では fallback */
 function safe<T>(fallback: T, fn: () => T): T {
   if (typeof window === 'undefined') return fallback;
   try {

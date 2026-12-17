@@ -31,7 +31,6 @@ export interface PersistedCollection<
   Item extends { id: string; updatedAt: number },
 > extends PersistedStore<Item[]> {
   getById: (id: string) => Item | undefined;
-  /** id の要素を fn で書き換え、fn が false を返さなければ updatedAt を更新して保存し、その要素を返す */
   edit: (id: string, fn: (item: Item) => unknown) => Item | undefined;
 }
 

@@ -7,7 +7,6 @@
 </svg>
 
 <style>
-  /* 大きさは周りの文字に合わせる (タグなら 12px) */
   .lock-icon {
     width: 1em;
     height: 1em;
